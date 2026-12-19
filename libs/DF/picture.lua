@@ -217,6 +217,11 @@ detailsFramework:Mixin(ImageMetaFunctions, detailsFramework.ScriptHookMixin)
 
 ------------------------------------------------------------------------------------------------------------
 --methods
+	---return the UIObject (the underlying Texture) that is behind the wrapper table.
+	function ImageMetaFunctions:GetUIObject()
+		return self.widget
+	end
+
 	--size
 	function ImageMetaFunctions:SetSize(width, height)
 		if (width) then
@@ -272,6 +277,15 @@ detailsFramework:Mixin(ImageMetaFunctions, detailsFramework.ScriptHookMixin)
 	---create an object that encapsulates a texture and add additional methods to it
 	---this function is an alias of NewImage() with a different name and parameters in different order
 	---@param parent frame
+	---create an object that encapsulates a Texture and adds additional methods to it.
+	---This function returns a wrapper Lua table (df_image), NOT a Blizzard Texture. The underlying
+	---UIObject (the Blizzard Texture) is accessible at `wrapper.widget` (or equivalently
+	---`wrapper.image`) and via `wrapper:GetUIObject()`. Method calls on the wrapper itself are fine
+	---(the metatable forwards them), but when the wrapper is passed AS AN ARGUMENT to a Blizzard API
+	---that expects a real Texture or frame — e.g. as a `SetPoint` relative anchor for another
+	---widget, as the argument to `frame:SetNormalTexture(tex)` / mask attachment / animation APIs —
+	---it MUST be unwrapped via `wrapper:GetUIObject()` first, otherwise the C side will error or
+	---misbehave because the wrapper has no texture userdata.
 	---@param texture texturepath|textureid|df_gradienttable|nil
 	---@param width number?
 	---@param height number?
@@ -281,6 +295,7 @@ detailsFramework:Mixin(ImageMetaFunctions, detailsFramework.ScriptHookMixin)
 	---@param name string?
 	---@return df_image
 	function detailsFramework:CreateImage(parent, texture, width, height, layer, coords, member, name)
+		--returns a wrapper table (not a Texture); unwrap via wrapper:GetUIObject() / wrapper.widget when handing to Blizzard APIs
 		return detailsFramework:NewImage(parent, texture, width, height, layer, coords, member, name)
 	end
 
@@ -347,7 +362,9 @@ detailsFramework:Mixin(ImageMetaFunctions, detailsFramework.ScriptHookMixin)
 					---@type df_gradienttable
 					local gradientTable = texture
 
-					if (detailsFramework.IsDragonflight() or detailsFramework.IsNonRetailWowWithRetailAPI() or detailsFramework.IsWarWow()) then
+					--DF.IsTBCWow()
+
+					if (detailsFramework.IsDragonflightAndBeyond() or detailsFramework.IsNonRetailWowWithRetailAPI()) then
 						ImageObject.image:SetColorTexture(1, 1, 1, 1)
 						local fromColor = detailsFramework:FormatColor("tablemembers", gradientTable.fromColor)
 						local toColor = detailsFramework:FormatColor("tablemembers", gradientTable.toColor)
@@ -379,7 +396,8 @@ detailsFramework:Mixin(ImageMetaFunctions, detailsFramework.ScriptHookMixin)
 						end
 
 						ImageObject.image:SetColorTexture(1, 1, 1, 1)
-						ImageObject.image:SetGradientAlpha(gradientTable.gradient, fromR, fromG, fromB, fromA, toR, toG, toB, toA)
+
+                        ImageObject.image:SetGradientAlpha(gradientTable.gradient, fromR, fromG, fromB, fromA, toR, toG, toB, toA)
 					end
 				else
 					local r, g, b, a = detailsFramework:ParseColors(texture)
@@ -706,6 +724,79 @@ function detailsFramework:TableIsAtlas(atlasTale)
 		end
 	end
 	return false
+end
+
+function detailsFramework:SetTexture(object, texture)
+	local isAtlas = C_Texture.GetAtlasInfo(texture)
+	if (isAtlas) then
+		object:SetAtlas(texture)
+		return
+	end
+
+	if (type(texture) == "table") then
+		local textureInfo = texture
+
+		if (textureInfo.file) then
+			detailsFramework:SetAtlas(object, textureInfo)
+			return
+
+		elseif (textureInfo.gradient) then
+			---@type df_gradienttable
+			local gradientTable = textureInfo
+
+			if (detailsFramework.IsDragonflightAndBeyond() or detailsFramework.IsNonRetailWowWithRetailAPI()) then
+				object:SetColorTexture(1, 1, 1, 1)
+				local fromColor = detailsFramework:FormatColor("tablemembers", gradientTable.fromColor)
+				local toColor = detailsFramework:FormatColor("tablemembers", gradientTable.toColor)
+
+				if (gradientTable.invert) then
+					local temp = fromColor
+					fromColor = toColor
+					toColor = temp
+				end
+
+				object:SetGradient(gradientTable.gradient, fromColor, toColor)
+				return
+			else
+				local fromR, fromG, fromB, fromA = detailsFramework:ParseColors(gradientTable.fromColor)
+				local toR, toG, toB, toA = detailsFramework:ParseColors(gradientTable.toColor)
+
+				if (gradientTable.invert) then
+					local temp = fromR
+					fromR = toR
+					toR = temp
+					temp = fromG
+					fromG = toG
+					toG = temp
+					temp = fromB
+					fromB = toB
+					toB = temp
+					temp = fromA
+					fromA = toA
+					toA = temp
+				end
+
+				object:SetColorTexture(1, 1, 1, 1)
+
+				object:SetGradientAlpha(gradientTable.gradient, fromR, fromG, fromB, fromA, toR, toG, toB, toA)
+				return
+			end
+		else
+			local r, g, b, a = detailsFramework:ParseColors(texture)
+			object:SetColorTexture(r, g, b, a)
+			return
+		end
+
+		error("DetailsFramework:SetTexture() texture is a table but without known texture data.")
+		return
+	end
+
+	if (type(texture) == "string" or type(texture) == "number") then
+		object:SetTexture(texture)
+		return
+	end
+
+	error("DetailsFramework:SetTexture() invalid texture.")
 end
 
 ---Receives a texture object and a texture to use as mask

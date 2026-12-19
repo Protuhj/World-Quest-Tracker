@@ -8,12 +8,18 @@ end
 local unpack = unpack
 
 local CreateFrame = CreateFrame
+local GetScreenWidth = GetScreenWidth
+local GetScreenHeight = GetScreenHeight
 local defaultRed, defaultGreen, defaultBlue = detailsFramework:GetDefaultBackdropColor()
 local defaultColorTable = {.98, .98, .98, 1}
 local defaultBorderColorTable = {.2, .2, .2, .5}
 local titleBarColor = {.2, .2, .2, .5}
 
 local PixelUtil = PixelUtil or DFPixelUtil
+
+local issecretvalue = issecretvalue or function() return false end
+
+local cornerTextureSize = 16
 
 ---@type edgenames[]
 local cornerNames = {"TopLeft", "TopRight", "BottomLeft", "BottomRight"}
@@ -248,8 +254,8 @@ detailsFramework.RoundedCornerPanelMixin = {
     CreateTitleBar = function(self, optionsTable)
         ---@type df_roundedpanel
         local titleBar = detailsFramework:CreateRoundedPanel(self, "$parentTitleBar", {width = self.options.width - 6, height = self.options.titlebar_height})
-        titleBar:SetPoint("top", self, "top", 0, -4)
-        titleBar:SetRoundness(5)
+        titleBar:SetPoint("top", self, "top", 0, -5)
+        titleBar:SetRoundness(8)
         titleBar:SetFrameLevel(9500)
         titleBar:SetColor(unpack(titleBarColor))
         titleBar.bIsTitleBar = true
@@ -295,7 +301,7 @@ detailsFramework.RoundedCornerPanelMixin = {
         end
 
         --if the frame has a titlebar, need to adjust the size of the titlebar
-        if (self.bHasTitleBar) then
+        if (self.bHasTitleBar and not issecretvalue(self:GetWidth())) then
             self.TitleBar:SetWidth(self:GetWidth() - 14)
         end
 
@@ -334,7 +340,7 @@ detailsFramework.RoundedCornerPanelMixin = {
             end
 
             ---@type width, height
-            local cornerWidth, cornerHeight = 16, 16
+            local cornerWidth, cornerHeight = cornerTextureSize, cornerTextureSize
 
             self.CenterBlock:Show()
 
@@ -346,6 +352,11 @@ detailsFramework.RoundedCornerPanelMixin = {
                 for _, thisTexture in pairs(self.BorderCornerTextures) do
                     PixelUtil.SetSize(thisTexture, cornerWidth-self.cornerRoundness, cornerHeight-self.cornerRoundness)
                     thisTexture.MaskTexture:SetSize(74-(self.cornerRoundness*0.75), 64-self.cornerRoundness)
+                end
+
+                --the size is secret while the frame is anchored to a secret frame, keep the edges from the last update
+                if (issecretvalue(self:GetWidth()) or issecretvalue(self:GetHeight())) then
+                    return
                 end
 
                 local horizontalEdgesNewSize = self:CalculateBorderEdgeSize("horizontal")
@@ -395,6 +406,8 @@ detailsFramework.RoundedCornerPanelMixin = {
 		self.TopHorizontalEdge:Show()
 		self.BottomHorizontalEdge:Show()
         self.disabled = false
+        --resizes are ignored while disabled, the edges may still have an old size
+        self:OnSizeChanged()
     end,
 
     ---get the size of the edge texture
@@ -411,23 +424,29 @@ detailsFramework.RoundedCornerPanelMixin = {
         ---@type texture
         local borderTexture = self.BorderCornerTextures[borderCornerName]
 
+        --the corner stays secret after the frame stops being secret, its size is known from OnSizeChanged()
+        local cornerHeight = borderTexture:GetHeight()
+        if (issecretvalue(cornerHeight)) then
+            cornerHeight = cornerTextureSize - (self.cornerRoundness or 0)
+        end
+
         alignment = alignment:lower()
 
         if (alignment == "vertical") then
             if (self.tabSide) then
                 if (self.tabSide == "top" or self.tabSide == "bottom") then
-                    return self:GetHeight() - (borderTexture:GetHeight() * 2) + 2 - borderTexture:GetHeight()
+                    return self:GetHeight() - (cornerHeight * 2) + 2 - cornerHeight
                 end
             end
-            return self:GetHeight() - (borderTexture:GetHeight() * 2) + 2
+            return self:GetHeight() - (cornerHeight * 2) + 2
 
         elseif (alignment == "horizontal") then
             if (self.tabSide) then
                 if (self.tabSide == "left" or self.tabSide == "right") then
-                    return self:GetWidth() - (borderTexture:GetHeight() * 2) + 2 - borderTexture:GetHeight()
+                    return self:GetWidth() - (cornerHeight * 2) + 2 - cornerHeight
                 end
             end
-            return self:GetWidth() - (borderTexture:GetHeight() * 2) + 2
+            return self:GetWidth() - (cornerHeight * 2) + 2
         end
 
         error("df_roundedpanel:CalculateBorderEdgeSize(self, alignment) alignment must be 'vertical' or 'horizontal'")
@@ -574,7 +593,7 @@ local defaultOptions = {
     color = {.1, .1, .1, 1},
     border_color = {.2, .2, .2, .5},
     corner_texture = [[Interface\CHARACTERFRAME\TempPortraitAlphaMaskSmall]],
-    titlebar_height = 26,
+    titlebar_height = 20,
 }
 
 local defaultPreset = {
@@ -758,5 +777,63 @@ function detailsFramework:AddRoundedCornersToFrame(frame, preset)
             end
         end
     end
+end
+
+---clamp a frame currently positioned on screen and return offset corrections to keep it inside the screen bounds
+---@param frame frame
+---@param offsetX number?
+---@param offsetY number?
+---@return number
+---@return number
+function detailsFramework:ClampToScreen(frame, offsetX, offsetY)
+    frame = frame and frame.widget or frame
+    assert(frame and frame.GetCenter and frame.GetWidth and frame.GetHeight, "ClampToScreen(frame, offsetX, offsetY): frame must be a frame object.")
+
+    local bHadXPositionOutOfScreen = false
+    local bHadYPositionOutOfScreen = false
+
+    if (not offsetX) then
+        local centerX = frame:GetCenter()
+        if (centerX) then
+            local screenWidth = GetScreenWidth()
+            local halfScreenWidth = frame:GetWidth() / 2
+
+            if (centerX + halfScreenWidth > screenWidth) then
+                local moveLeftOffset = (centerX + halfScreenWidth) - screenWidth
+                offsetX = -moveLeftOffset
+                bHadXPositionOutOfScreen = true
+
+            elseif (centerX - halfScreenWidth < 0) then
+                local moveRightOffset = centerX - halfScreenWidth
+                offsetX = moveRightOffset * -1
+                bHadXPositionOutOfScreen = true
+            end
+        end
+    end
+
+    if (not offsetY) then
+        local _, centerY = frame:GetCenter()
+        if (centerY) then
+            local screenHeight = GetScreenHeight()
+            local halfScreenHeight = frame:GetHeight() / 2
+
+            if (centerY + halfScreenHeight > screenHeight) then
+                local moveDownOffset = (centerY + halfScreenHeight) - screenHeight
+                offsetY = -moveDownOffset
+                bHadYPositionOutOfScreen = true
+
+            elseif (centerY - halfScreenHeight < 0) then
+                local moveUpOffset = centerY - halfScreenHeight
+                offsetY = moveUpOffset * -1
+                bHadYPositionOutOfScreen = true
+            end
+        end
+    end
+
+    if (bHadXPositionOutOfScreen or bHadYPositionOutOfScreen) then
+        return self:ClampToScreen(frame, bHadXPositionOutOfScreen and offsetX or 0, bHadYPositionOutOfScreen and offsetY or 0)
+    end
+
+    return offsetX or 0, offsetY or 0
 end
 

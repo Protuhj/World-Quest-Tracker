@@ -40,20 +40,22 @@ if (not LibWindow) then
 end
 
 --on hover over an icon on the world map(possivle deprecated on 8.0)
-hooksecurefunc("TaskPOI_OnEnter", function(self)
-	WorldQuestTracker.CurrentHoverQuest = self.questID
-	if (self.Texture and self.IsZoneQuestButton) then
-		self.Texture:SetBlendMode("ADD")
-	end
-end)
+if not DF.IsAddonApocalypseWow() then
+	hooksecurefunc("TaskPOI_OnEnter", function(self)
+		WorldQuestTracker.CurrentHoverQuest = self.questID
+		if (self.Texture and self.IsZoneQuestButton) then
+			self.Texture:SetBlendMode("ADD")
+		end
+	end)
 
---on leave the hover over of an icon in the world map(possivle deprecated on 8.0)
-hooksecurefunc("TaskPOI_OnLeave", function(self)
-	WorldQuestTracker.CurrentHoverQuest = nil
-	if (self.Texture and self.IsZoneQuestButton) then
-		self.Texture:SetBlendMode("BLEND")
-	end
-end)
+	--on leave the hover over of an icon in the world map(possivle deprecated on 8.0)
+	hooksecurefunc("TaskPOI_OnLeave", function(self)
+		WorldQuestTracker.CurrentHoverQuest = nil
+		if (self.Texture and self.IsZoneQuestButton) then
+			self.Texture:SetBlendMode("BLEND")
+		end
+	end)
+end
 
 --update the zone which the player are current placed(possivle deprecated on 8.0)
 function WorldQuestTracker:UpdateCurrentStandingZone()
@@ -85,19 +87,175 @@ end
 
 --~mapchange ~map change ~change map ~changemap
 
+local GetQuestsForPlayerByMapID = C_TaskQuest.GetQuestsForPlayerByMapID or C_TaskQuest.GetQuestsOnMap
+local GetNumQuestLogRewardCurrencies = WorldQuestTrackerAddon.GetNumQuestLogRewardCurrencies
+local GetQuestLogRewardInfo = GetQuestLogRewardInfo
+local GetQuestLogRewardCurrencyInfo = WorldQuestTrackerAddon.GetQuestLogRewardCurrencyInfo
+local IsQuestCriteriaForBounty = C_QuestLog.IsQuestCriteriaForBounty
 
--- default world quest pins from the map
-hooksecurefunc(WorldMap_WorldQuestPinMixin, "RefreshVisuals", function(self)
-	if (self.questID) then
-		WorldQuestTracker.DefaultWorldQuestPin [self.questID] = self
+local hoookClick = function(self, button)
+	local questID = self.questID
 
-		if (not WorldQuestTracker.ShowDefaultWorldQuestPin [self.questID]) then
-			if (WorldQuestTracker.db.profile.zone_map_config.show_widgets) then
-				self:Hide()
+	local mapID = WorldQuestTracker.GetCurrentMapAreaID()
+	local bWarband, bWarbandRep = WorldQuestTracker.GetQuestWarbandInfo(questID, factionID)
+	local selected = WorldMap_IsWorldQuestEffectivelyTracked(questID)
+	local bountyQuestId = WorldQuestTracker.GetCurrentBountyQuest()
+	local isCriteria = C_QuestLog.IsQuestCriteriaForBounty(questID, bountyQuestId)
+	--local isCriteria = false
+	local isSpellTarget = SpellCanTargetQuest() and IsQuestIDValidSpellTarget(questID)
+	local taskInfo
+	if (mapID == WorldQuestTracker.MapData.ZoneIDs.DALARAN) then
+		taskInfo = GetQuestsForPlayerByMapID(mapID) --fix from @legowxelab2z8 from curse
+	else
+		taskInfo = GetQuestsForPlayerByMapID(mapID, mapID)
+	end
+
+	local questInfo
+
+	if (taskInfo and #taskInfo > 0) then
+		for i, info  in ipairs(taskInfo) do
+			local infoQuestID = info.questID
+			if (infoQuestID == questID) then
+				questInfo = info
+				break
 			end
 		end
 	end
+
+	local title, factionID, tagID, tagName, worldQuestType, rarity, isElite, tradeskillLineIndex, allowDisplayPastCritical, gold, goldFormated, rewardName, rewardTexture, numRewardItems, itemName, itemTexture, itemLevel, itemQuantity, itemQuality, isUsable, itemID, isArtifact, artifactPower, isStackable, stackAmount = WorldQuestTracker.GetOrLoadQuestData(questID)
+	local filter, order = WorldQuestTracker.GetQuestFilterTypeAndOrder(worldQuestType, gold, rewardName, itemName, isArtifact, stackAmount, numRewardItems, rewardTexture, tagID)
+	local timeLeft = WorldQuestTracker.GetQuest_TimeLeft(questID)
+
+	self.mapID = mapID
+	self.numObjectives = questInfo and questInfo.numObjectives or 1
+	self.questCounter = 1
+	self.title = title
+	self.x = questInfo and questInfo.x or 0
+	self.y = questInfo and questInfo.y or 0
+	self.filter = filter
+	self.worldQuestType = worldQuestType
+	self.isCriteria = isCriteria
+	self.isNew = false
+	self.timeLeft = timeLeft
+	self.order = order
+	self.rarity = rarity
+	self.isElite = isElite
+	self.tradeskillLineIndex = tradeskillLineIndex
+	self.factionID = factionID
+	self.isWarband = bWarband
+	self.warbandRep = bWarbandRep
+	self.tagID = tagID
+	self.tagName = tagName
+	self.gold = gold
+	self.goldFormated = goldFormated
+	self.rewardName = rewardName
+	self.rewardTexture = rewardTexture
+	self.numRewardItems = numRewardItems
+	self.itemName = itemName
+	self.itemTexture = itemTexture
+	self.itemLevel = itemLevel
+	self.quantity = itemQuantity
+	self.quality = itemQuality
+	self.isUsable = isUsable
+	self.itemID = itemID
+	self.isArtifact = isArtifact
+	self.artifactPower = artifactPower
+	self.isStackable = isStackable
+	self.stackAmount = stackAmount
+	self.inProgress = false
+	self.selected = false
+	self.isSpellTarget = false
+
+	local iconTexture = self.IconTexture
+	local iconText = self.IconText
+	local questType = self.QuestType
+
+	for i = 1, #WorldQuestTracker.Cache_ShownWidgetsOnZoneMap do
+		local widget = WorldQuestTracker.Cache_ShownWidgetsOnZoneMap[i]
+		if widget.questID == questID then
+			self.IconTexture = widget.IconTexture
+			self.IconText = widget.IconText
+			self.QuestType = widget.QuestType
+			break
+		end
+	end
+
+	WorldQuestTracker.OnQuestButtonClick(self, button)
+end
+
+-- default world quest pins from the map
+local hookedDefaultWorldQuestPins = setmetatable({}, {__mode = "k"})
+local hideDefaultWorldQuestPin = function(pin)
+	if (pin and pin.questID and not WorldQuestTracker.ShowDefaultWorldQuestPin[pin.questID]) then
+		pin:Hide()
+	end
+end
+
+if (WorldMapFrame and WorldMapFrame.RegisterPin) then
+	hooksecurefunc(WorldMapFrame, "RegisterPin", function(_, pin)
+		if (pin.pinTemplate == WorldMap_WorldQuestDataProviderMixin:GetPinTemplate()) then
+			if (not hookedDefaultWorldQuestPins[pin]) then
+				hookedDefaultWorldQuestPins[pin] = true
+				pin:HookScript("OnShow", hideDefaultWorldQuestPin)
+			end
+			hideDefaultWorldQuestPin(pin)
+		end
+	end)
+end
+
+hooksecurefunc(WorldMap_WorldQuestPinMixin, "RefreshVisuals", function(self)
+	if (self.questID) then
+		WorldQuestTracker.DefaultWorldQuestPin[self.questID] = self
+
+		hideDefaultWorldQuestPin(self)
+	end
 end)
+
+--[[prey
+
+/dump C_QuestLog.GetActivePreyQuest() --return questID
+C_UIWidgetManager.GetPreyHuntProgressWidgetVisualizationInfo --return "widgetInfo", Type = "PreyHuntProgressWidgetVisualizationInfo"
+
+{
+	Name = "PreyHuntProgressState",
+	Type = "Enumeration",
+	NumValues = 4,
+	MinValue = 0,
+	MaxValue = 3,
+	Fields =
+	{
+		{ Name = "Cold", Type = "PreyHuntProgressState", EnumValue = 0 },
+		{ Name = "Warm", Type = "PreyHuntProgressState", EnumValue = 1 },
+		{ Name = "Hot", Type = "PreyHuntProgressState", EnumValue = 2 },
+		{ Name = "Final", Type = "PreyHuntProgressState", EnumValue = 3 },
+	},
+},
+
+{
+	Name = "PreyHuntProgressWidgetVisualizationInfo",
+	Type = "Structure",
+	Fields =
+	{
+		{ Name = "shownState", Type = "WidgetShownState", Nilable = false },
+		{ Name = "progressState", Type = "PreyHuntProgressState", Nilable = false },
+		{ Name = "tooltip", Type = "string", Nilable = false },
+		{ Name = "tooltipLoc", Type = "UIWidgetTooltipLocation", Nilable = false },
+		{ Name = "widgetSizeSetting", Type = "number", Nilable = false },
+		{ Name = "textureKit", Type = "textureKit", Nilable = false },
+		{ Name = "frameTextureKit", Type = "textureKit", Nilable = false },
+		{ Name = "hasTimer", Type = "bool", Nilable = false },
+		{ Name = "orderIndex", Type = "number", Nilable = false },
+		{ Name = "widgetTag", Type = "string", Nilable = false },
+		{ Name = "inAnimType", Type = "WidgetAnimationType", Nilable = false },
+		{ Name = "outAnimType", Type = "WidgetAnimationType", Nilable = false },
+		{ Name = "widgetScale", Type = "UIWidgetScale", Nilable = false },
+		{ Name = "layoutDirection", Type = "UIWidgetLayoutDirection", Nilable = false },
+		{ Name = "modelSceneLayer", Type = "UIWidgetModelSceneLayer", Nilable = false },
+		{ Name = "scriptedAnimationEffectID", Type = "number", Nilable = false },
+	},
+},
+
+--]]
 
 --OnTick
 local OnUpdateDelay = .5
@@ -260,6 +418,57 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 
 			wqtInternal.CreateSummary()
 
+			EventRegistry:RegisterCallback("MapCanvas.MapSet", function(mapID) do return end
+				--runs on world map
+				if (WorldQuestTracker.GetCurrentZoneType() == "world") then
+					--hide the zone summary frame
+					WorldQuestTracker.SetZoneSummaryEnterFrameVisibility(false)
+
+					local questProvider = WorldQuestTracker.GetWQTProvider()
+
+					if questProvider then
+						WorldQuestTracker.RemoveAllPins()
+
+						local EVERSONG_WOODS = 2395
+						local ZULAMAN = 2437
+						local VOIDSTORM = 2405
+						local HARANDAR = 2413
+
+						local mapIds = {
+							EVERSONG_WOODS,
+							ZULAMAN,
+							VOIDSTORM,
+							HARANDAR,
+						}
+
+						for index, mapID in ipairs(mapIds) do
+							local taskInfo = GetQuestsForPlayerByMapID(mapID, mapID)
+							if (taskInfo and #taskInfo > 0) then
+								for i, info  in ipairs(taskInfo) do
+									if info.questID then
+										if not InCombatLockdown() then
+											if false then
+												if QuestUtils_IsQuestWorldQuest(info.questID) or info.isMapIndicatorQuest then
+													local thisPin = questProvider:AddWorldQuest(info) --cause propagation
+													WorldQuestTracker.DefaultWorldQuestPin[info.questID] = thisPin
+													thisPin:SetAlpha(0)
+													thisPin:SetPosition(1, 1)
+												end
+											end
+										end
+									end
+								end
+							end
+						end
+
+					end
+
+				elseif (WorldQuestTracker.GetCurrentZoneType() == "zone") then
+
+				end
+			end)
+
+
 			--> some addon is adding these words on the global namespace.
 			--> I trully believe that it's not intended at all, so let's just clear.
 			--> it is messing with the framework.
@@ -406,7 +615,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 						line:SetScript("OnEnter", line_onenter)
 						line:SetScript("OnLeave", line_onleave)
 
-						line:SetBackdrop({bgFile = [[Interface\Tooltips\UI-Tooltip-Background]], tileSize = 64, tile = true})
+						wqtInternal.SetFlatBackground(line, [[Interface\Tooltips\UI-Tooltip-Background]])
 						line:SetBackdropColor(unpack(config.backdrop_color))
 
 						local name = line:CreateFontString("$parentName", "overlay", "GameFontNormal")
@@ -662,7 +871,8 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			AzerothWorldQuestButton:GetPushedTexture():SetPoint("bottomright", -1, 1)
 			AzerothWorldQuestButton:GetPushedTexture():SetTexCoord(((azerothIconIndex-1)*32)/256,(azerothIconIndex*32)/256, 0, 1)
 
-			AzerothWorldQuestButton:SetBackdrop(navigateButtonsBackdrop)
+			wqtInternal.SetFlatBackground(AzerothWorldQuestButton, "Interface\\Tooltips\\UI-Tooltip-Background")
+			wqtInternal.SetFlatBorder(AzerothWorldQuestButton, 1)
 			AzerothWorldQuestButton:SetBackdropBorderColor(unpack(navigateButtonsBorderColor))
 			AzerothWorldQuestButton:SetBackdropColor(unpack(navigateButtonsbackdropColor))
 
@@ -697,7 +907,8 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				BrokenIslesWorldQuestButton:GetPushedTexture():SetPoint("bottomright", -1, 1)
 				BrokenIslesWorldQuestButton:GetPushedTexture():SetTexCoord(((brokenIslesIconIndex-1)*32)/256,(brokenIslesIconIndex*32)/256, 0, 1)
 
-				BrokenIslesWorldQuestButton:SetBackdrop(navigateButtonsBackdrop)
+				wqtInternal.SetFlatBackground(BrokenIslesWorldQuestButton, "Interface\\Tooltips\\UI-Tooltip-Background")
+				wqtInternal.SetFlatBorder(BrokenIslesWorldQuestButton, 1)
 				BrokenIslesWorldQuestButton:SetBackdropBorderColor(unpack(navigateButtonsBorderColor))
 				BrokenIslesWorldQuestButton:SetBackdropColor(unpack(navigateButtonsbackdropColor))
 
@@ -732,7 +943,8 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				ShadowlandsWorldQuestButton:GetPushedTexture():SetPoint("bottomright", -1, 1)
 				ShadowlandsWorldQuestButton:GetPushedTexture():SetTexCoord(((shadowlandsIconIndex-1)*32)/256,(shadowlandsIconIndex*32)/256, 0, 1)
 
-				ShadowlandsWorldQuestButton:SetBackdrop(navigateButtonsBackdrop)
+				wqtInternal.SetFlatBackground(ShadowlandsWorldQuestButton, "Interface\\Tooltips\\UI-Tooltip-Background")
+				wqtInternal.SetFlatBorder(ShadowlandsWorldQuestButton, 1)
 				ShadowlandsWorldQuestButton:SetBackdropBorderColor(unpack(navigateButtonsBorderColor))
 				ShadowlandsWorldQuestButton:SetBackdropColor(unpack(navigateButtonsbackdropColor))
 
@@ -784,7 +996,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			--toggle between by zone and by type
 			local ToggleQuestsSummaryButton = CreateFrame("button", "WorldQuestTrackerToggleQuestsSummaryButton", anchorFrame, "BackdropTemplate")
 			WorldQuestTracker.ToggleQuestsSummaryButton = ToggleQuestsSummaryButton
-			ToggleQuestsSummaryButton:SetSize(100, 14)
+			ToggleQuestsSummaryButton:SetSize(100, 20)
 			ToggleQuestsSummaryButton:SetFrameLevel(1025)
 
 			ToggleQuestsSummaryButton.Highlight = ToggleQuestsSummaryButton:CreateTexture(nil, "highlight")
@@ -799,10 +1011,19 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			--ToggleQuestsSummaryButton.ShadowBelow:SetTexture([[Interface\ENCOUNTERJOURNAL\DungeonJournal]])
 			--ToggleQuestsSummaryButton.ShadowBelow:SetTexCoord(900/1024, 934/1024, 15/512, 46/512)
 			ToggleQuestsSummaryButton.ShadowBelow:SetPoint("left", ToggleQuestsSummaryButton, "left", 0, 0)
-			ToggleQuestsSummaryButton.ShadowBelow:SetSize(100, 13)
+			ToggleQuestsSummaryButton.ShadowBelow:SetSize(100, 20)
+			ToggleQuestsSummaryButton.ShadowBelow:SetColorTexture(0, 0, 0, 0.3)
+
 
 			ToggleQuestsSummaryButton.TextLabel = DF:CreateLabel(ToggleQuestsSummaryButton, "Toggle Summary", DF:GetTemplate("font", "WQT_TOGGLEQUEST_TEXT"))
 			ToggleQuestsSummaryButton.TextLabel:SetPoint("center", ToggleQuestsSummaryButton, "center")
+			ToggleQuestsSummaryButton.TextLabel.textsize = 10
+
+			if (not WorldQuestTracker.db.profile.clicked_order_by_once) then
+				WorldQuestTracker.db.profile.clicked_order_by_once = true
+				ToggleQuestsSummaryButton.ShadowBelow:SetColorTexture(0, 0, 0, 1)
+				ToggleQuestsSummaryButton.TextLabel.textsize = 12
+			end
 
 			function ToggleQuestsSummaryButton:UpdateText()
 				if (WorldQuestTracker.db.profile.world_map_config.summary_showby == "byzone") then
@@ -1224,7 +1445,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 
 						if (not WorldQuestTracker.db.profile.tracker_is_locked) then
 							WorldQuestTrackerScreenPanel:EnableMouse(true)
-							
+
 						end
 					end
 
@@ -1258,11 +1479,26 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				return WorldQuestTracker.MapData.DragonflightZones[WorldMapFrame.mapID]
 			end
 
-			--data provider
-			local worldQuestTrackerPathProvider = CreateFromMixins(MapCanvasDataProviderMixin)
+			--the route line used to be a map pin. acquiring one made the world map build a pin pool for our
+			--template inside its own pin pool list, from our code, while the map was opening, and the map walks
+			--that list on every update. it was the first thing in the taint log carrying forced taint, and from
+			--there the taint spread into blizzard's world quest pins and the quest tracker for the whole session.
+			--a plain frame on the map canvas draws the same dots without ever entering the map's pin system
+			local worldMapCanvas = WorldMapFrame:GetCanvas()
+			local linePin = CreateFrame("frame", nil, worldMapCanvas)
+			linePin:SetSize(30, 30)
+			--centred on the canvas top left, where the pin used to be parked, the dots are placed from here
+			linePin:SetPoint("CENTER", worldMapCanvas, "TOPLEFT", 0, 0)
+			linePin:EnableMouse(false)
+			linePin:Hide()
+			WQTPathFrame.LinePin = linePin
 
+			--keeps the old provider method names so the refresh and update code below stay the same
+			local worldQuestTrackerPathProvider = {}
+
+			--hides the line frame and all of its dots
 			function worldQuestTrackerPathProvider:HideLine()
-				self:GetMap():RemoveAllPinsByTemplate("WorldQuestTrackerPathPinTemplate")
+				WQTPathFrame.LinePin:Hide()
 				for i = 1, #WQTPathFrame.texturePool do
 					local Dot = WQTPathFrame.texturePool[i]
 					Dot:Hide()
@@ -1270,15 +1506,13 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				WQTPathFrame.bIsShowingLine = false
 			end
 
+			--shows the line frame on the same frame level a map pin of this type used to get
 			function worldQuestTrackerPathProvider:ShowLine()
-				WQTPathFrame.LinePin = self:GetMap():AcquirePin("WorldQuestTrackerPathPinTemplate")
+				local frameLevels = WorldMapFrame:GetPinFrameLevelsManager()
+				local levelRange = frameLevels:GetFrameLevelRange("PIN_FRAME_LEVEL_AREA_POI")
+				WQTPathFrame.LinePin:SetFrameLevel(frameLevels:GetValidFrameLevel("PIN_FRAME_LEVEL_AREA_POI", levelRange))
+				WQTPathFrame.LinePin:Show()
 				WQTPathFrame.bIsShowingLine = true
-			end
-
-			--pin mixin
-			WorldQuestTrackerPathPinMixin = CreateFromMixins(MapCanvasPinMixin)
-			function WorldQuestTrackerPathPinMixin:OnLoad()
-				self:UseFrameLevelType("PIN_FRAME_LEVEL_AREA_POI")
 			end
 
 			WQTPathFrame.texturePool = {}
@@ -1301,14 +1535,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				Dot:SetVertexColor(unpack(WorldQuestTracker.db.profile.path.ColorSRGB))
 			end
 
-			--add the provider to pins
-			WorldMapFrame:AddDataProvider(worldQuestTrackerPathProvider)
-
 			--pre create all dots
-			if (not WQTPathFrame.bIsShowingLine) then
-				worldQuestTrackerPathProvider:ShowLine()
-			end
-
 			for i = 1, WorldQuestTracker.db.profile.path.DotAmount do
 				local dotTexture = WQTPathFrame.LinePin:CreateTexture(nil, "overlay")
 				dotTexture:SetPoint("center")
@@ -1392,20 +1619,22 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 
 					local playerXPos, playerYPos = vec2Position.x, vec2Position.y
 
-					--update pin position
-					WQTPathFrame.LinePin:SetPosition(playerXPos, playerYPos)
+					--the line frame sits on the canvas top left, so work out where the player is on the
+					--canvas the same way MapCanvasMixin:ApplyPinPosition does, in the frame's own units.
+					--none of this runs blizzard map code, so nothing is tainted per frame
+					local linePin = WQTPathFrame.LinePin
+					local canvas = WorldMapFrame:GetCanvas()
+					--map pins are drawn at the map's global pin scale, match it so the dots keep their old size
+					linePin:SetScale(WorldMapFrame:GetGlobalPinScale())
+					local pinScale = linePin:GetScale()
+					local playerCanvasX = canvas:GetWidth() * playerXPos / pinScale
+					local playerCanvasY = canvas:GetHeight() * playerYPos / pinScale
 
 					--update all dot position
 					for i = 1, #WQTPathFrame.texturePool do
 						local dotTexture = WQTPathFrame.texturePool[i]
 
-						--calculate the dot position
-						local nx, ny = forwardVector.x * WQTPathFrame.Distance * i, forwardVector.y * WQTPathFrame.Distance * i
-						nx, ny = nx + playerXPos, ny + playerYPos
-
-						--set the dot position
-						dotTexture:SetPoint("CENTER", WQTPathFrame.LinePin, "CENTER", nx, -ny)
-
+						--scale first, the offsets below are measured in the dot's own scale
 						if (not dotTexture:IsShown()) then
 							dotTexture:Show()
 							if (WQTPathFrame.IsDragonflightMap()) then
@@ -1414,6 +1643,15 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 								dotTexture:SetScale(1)
 							end
 						end
+
+						--calculate the dot position
+						local nx, ny = forwardVector.x * WQTPathFrame.Distance * i, forwardVector.y * WQTPathFrame.Distance * i
+						nx, ny = nx + playerXPos, ny + playerYPos
+
+						--the player offset is converted into the dot's scale so the line still starts on the
+						--player on every map, the forward spacing keeps exactly the size it always had
+						local dotScale = dotTexture:GetScale()
+						dotTexture:SetPoint("CENTER", linePin, "CENTER", playerCanvasX / dotScale + nx, -(playerCanvasY / dotScale + ny))
 					end
 				else
 					--the map is closed or the player isn't flying, check if the line is showing
@@ -1460,7 +1698,8 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			local SummaryFrame = CreateFrame("frame", "WorldQuestTrackerSummaryPanel", WorldQuestTrackerWorldMapPOI, "BackdropTemplate")
 			SummaryFrame:SetPoint("topleft", WorldQuestTrackerWorldMapPOI, "topleft", 0, 0)
 			SummaryFrame:SetPoint("bottomright", WorldQuestTrackerWorldMapPOI, "bottomright", 0, 0)
-			SummaryFrame:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16, edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1})
+			wqtInternal.SetFlatBackground(SummaryFrame, "Interface\\Tooltips\\UI-Tooltip-Background")
+			wqtInternal.SetFlatBorder(SummaryFrame, 1)
 			SummaryFrame:SetBackdropColor(0, 0, 0, 1)
 			SummaryFrame:SetBackdropBorderColor(0, 0, 0, 1)
 			SummaryFrame:SetFrameStrata("DIALOG")
@@ -1489,7 +1728,8 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			SummaryFrameDown:SetPoint("topleft", WorldQuestTrackerWorldMapPOI, "topleft", 0, 0)
 			SummaryFrameDown:SetPoint("bottomright", WorldQuestTrackerWorldMapPOI, "bottomright", 0, 0)
 			SummaryFrameDown:SetFrameLevel(3499)
-			SummaryFrameDown:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16, edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1})
+			wqtInternal.SetFlatBackground(SummaryFrameDown, "Interface\\Tooltips\\UI-Tooltip-Background")
+			wqtInternal.SetFlatBorder(SummaryFrameDown, 1)
 			SummaryFrameDown:SetBackdropColor(0, 0, 0, 1)
 			SummaryFrameDown:SetBackdropBorderColor(0, 0, 0, 1)
 			SummaryFrameDown:Hide()
@@ -1681,13 +1921,14 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			local line_onenter = function(self)
 				if (self.questID) then
 					self.numObjectives = 10
-					self.UpdateTooltip = TaskPOI_OnEnter
-					TaskPOI_OnEnter(self)
+					WorldQuestTracker.ShowWorldQuestTooltip(self)
+					--TaskPOI_OnEnter(self)
+
 					self:SetBackdropColor(.5, .50, .50, 0.75)
 				end
 			end
 			local line_onleave = function(self)
-				TaskPOI_OnLeave(self)
+				WorldQuestTracker.HideWorldQuestTooltip(self)
 				self:SetBackdropColor(0, 0, 0, 0.2)
 			end
 			local line_onclick = function()
@@ -1702,7 +1943,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				line:SetScript("OnLeave", line_onleave)
 				line:SetScript("OnClick", line_onclick)
 
-				line:SetBackdrop({bgFile = [[Interface\Tooltips\UI-Tooltip-Background]], tileSize = 64, tile = true})
+				wqtInternal.SetFlatBackground(line, [[Interface\Tooltips\UI-Tooltip-Background]])
 				line:SetBackdropColor(0, 0, 0, 0.2)
 
 				local icon = line:CreateTexture("$parentIcon", "overlay")
@@ -1827,7 +2068,10 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 				CharsQuestsScroll:CreateLine(scroll_createline)
 			end
 			SummaryFrameUp.CharsQuestsScroll = CharsQuestsScroll
-			CharsQuestsScroll:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
+			--CreateScrollBox already applied the framework's standard backdrop, which carries a
+			--1px border; the SetBackdrop call replaced here used to drop that border, so clear it.
+			CharsQuestsScroll:SetBackdrop(nil)
+			wqtInternal.SetFlatBackground(CharsQuestsScroll, "Interface\\Tooltips\\UI-Tooltip-Background")
 			CharsQuestsScroll:SetBackdropColor(0, 0, 0, .4)
 
 			-----------
@@ -1869,13 +2113,13 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 			-- ~gframe
 			local GoldGraphic = DF:CreateGFrame(SummaryFrameUp, 422, 160, 28, GF_LineOnEnter, GF_LineOnLeave, "GoldGraphic", "WorldQuestTrackerGoldGraphic")
 			GoldGraphic:SetPoint("topleft", 40, -248)
-			GoldGraphic:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
+			wqtInternal.SetFlatBackground(GoldGraphic, "Interface\\Tooltips\\UI-Tooltip-Background")
 			GoldGraphic:SetBackdropColor(0, 0, 0, .6)
 
 			local GoldGraphicTextBg = CreateFrame("frame", nil, GoldGraphic, "BackdropTemplate")
 			GoldGraphicTextBg:SetPoint("topleft", GoldGraphic, "bottomleft", 0, -2)
 			GoldGraphicTextBg:SetPoint("topright", GoldGraphic, "bottomright", 0, -2)
-			GoldGraphicTextBg:SetBackdrop({bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16})
+			wqtInternal.SetFlatBackground(GoldGraphicTextBg, "Interface\\Tooltips\\UI-Tooltip-Background")
 			GoldGraphicTextBg:SetBackdropColor(0, 0, 0, .4)
 			GoldGraphicTextBg:SetHeight(20)
 			--DF:CreateBorder(GoldGraphic, .4, .2, .05)
@@ -3199,7 +3443,7 @@ WorldQuestTracker.OnToggleWorldMap = function(self)
 
 			--anima��o
 			worldFramePOIs:SetScript("OnShow", function()
-				worldFramePOIs.fadeInAnimation:Play()
+				--worldFramePOIs.fadeInAnimation:Play()
 			end)
 		end
 

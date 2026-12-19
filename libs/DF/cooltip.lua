@@ -15,6 +15,8 @@ local wipe = table.wipe
 local insert = table.insert
 local max = math.max
 
+local issecretvalue = issecretvalue or function() return false end
+
 local GetSpellInfo = GetSpellInfo or function(spellID) if not spellID then return nil end local si = C_Spell.GetSpellInfo(spellID) if si then return si.name, nil, si.iconID, si.castTime, si.minRange, si.maxRange, si.spellID, si.originalIconID end end
 local SPELLBOOK_BANK_PLAYER = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "player"
 local IsPassiveSpell = IsPassiveSpell or C_Spell.IsSpellPassive
@@ -28,16 +30,22 @@ end
 
 --api locals
 local PixelUtil = PixelUtil or DFPixelUtil
-local version = 30
+local version = 35
 
 local CONST_MENU_TYPE_MAINMENU = "main"
 local CONST_MENU_TYPE_SUBMENU = "sub"
 local CONST_COOLTIP_TYPE_MENU = "menu"
 local CONST_COOLTIP_TYPE_TOOLTIP = "tooltip"
 
+--temporary: true opens a panel on login and /reload showing the sizes and options of the latest cooltips
+local CONST_COOLTIP_DEBUG_PANEL = false
+
 function DF:CreateCoolTip()
 	--if a cooltip is already created with a higher version
 	if (_G.GameCooltip2 and _G.GameCooltip2.version >= version) then
+		if (CONST_COOLTIP_DEBUG_PANEL) then
+			print("|cFFFFAA00Cooltip Debug|r: panel not created, another addon already loaded cooltip version", _G.GameCooltip2.version, "and this file is version", version)
+		end
 		return
 	end
 
@@ -183,6 +191,9 @@ function DF:CreateCoolTip()
 		["SparkPositionYOffset"] = true,
 
 		["NoLanguageDetection"] = true,
+
+		["UseTrilinearLeft"] = true,
+		["UseTrilinearRight"] = true,
 	}
 
 	gameCooltip.AliasList = {
@@ -254,6 +265,20 @@ function DF:CreateCoolTip()
 		border_color = {.3, .3, .3, 1},
 		roundness = 8,
 	}
+
+	local parseFont = function(font)
+		local fontFile = SharedMedia:Fetch("font", font)
+		if fontFile then
+			return fontFile
+		end
+
+		local isFontObejct = type(font) == "table" and _G[font] and _G[font].GetFont and _G[font]:GetFont()
+		if isFontObejct then
+			return _G[font]:GetFont()
+		end
+
+		return font
+	end
 
 	--create frames, self is frame1 or frame2
 	local createTooltipFrames = function(self)
@@ -456,8 +481,6 @@ function DF:CreateCoolTip()
 				self.frame1.titleIcon:SetPoint("center", frame1, "center")
 				self.frame1.titleIcon:SetPoint("bottom", frame1, "top")
 				self.frame1.titleText:SetPoint("left", frame1.titleIcon, "right")
-				self.frame1.titleText:SetText("TESTE")
-
 				self.frame1.titleText:Show()
 				self.frame1.titleIcon:Show()
 
@@ -1009,7 +1032,43 @@ function DF:CreateCoolTip()
 		gameCooltip.SelectedIndexSec[self.mainIndex] = self.index
 	end
 
+	local defaultLineWidth = 146 --the 170 width from Reset() minus the 24 added when building the frame
+
+	--an anchor stays secret after the frame it depends on stops being secret, only setting the anchor again clears it
+	--without this, a line reads secret sizes for the rest of the session after its cooltip was shown on a secret frame
+	local resetLineAnchors = function(frame, menuButton)
+		if (not DF.IsAddonApocalypseWow()) then
+			return
+		end
+
+		local statusbar = menuButton.statusbar
+
+		--the build functions set the final anchors of the line after measuring it
+		menuButton:ClearAllPoints()
+		menuButton:SetPoint("top", frame, "top", 0, 0)
+		menuButton:SetPoint("left", frame, "left", -4, 0)
+		menuButton:SetPoint("right", frame, "right", 4, 0)
+
+		statusbar:ClearAllPoints()
+		statusbar:SetPoint("left", menuButton, "left", 10, 0)
+		statusbar:SetPoint("right", menuButton, "right", -10, 0)
+		statusbar:SetPoint("top", menuButton, "top", 0, 0)
+		statusbar:SetPoint("bottom", menuButton, "bottom", 0, 0)
+
+		menuButton.leftIcon:ClearAllPoints()
+		menuButton.leftIcon:SetPoint("left", statusbar, "left", 0, 0)
+		menuButton.rightIcon:ClearAllPoints()
+		menuButton.rightIcon:SetPoint("right", statusbar, "right", 0, 0)
+
+		menuButton.leftText:ClearAllPoints()
+		menuButton.leftText:SetPoint("left", menuButton.leftIcon, "right", 3, 0)
+		menuButton.rightText:ClearAllPoints()
+		menuButton.rightText:SetPoint("right", menuButton.rightIcon, "left", -3, 0)
+	end
+
 	function gameCooltip:TextAndIcon(index, frame, menuButton, leftTextSettings, rightTextSettings, leftIconSettings, rightIconSettings, isSecondFrame)
+		resetLineAnchors(frame, menuButton)
+
 		--reset width
 		menuButton.leftText:SetWidth(0)
 		menuButton.leftText:SetHeight(0)
@@ -1079,17 +1138,20 @@ function DF:CreateCoolTip()
 
 			if (menuButton.leftText.requiredFont) then --the language detector require this font to be used
 				local _, size, flags = menuButton.leftText:GetFont()
-				menuButton.leftText:SetFont(menuButton.leftText.requiredFont, size, flags)
+				DF:SetFont(menuButton.leftText, menuButton.leftText.requiredFont, size, flags)
 
 			elseif (gameCooltip.OptionsTable.TextFont and not leftTextSettings[7]) then --font
 				if (_G[gameCooltip.OptionsTable.TextFont]) then
-					menuButton.leftText:SetFontObject(_G.GameFontRed or gameCooltip.OptionsTable.TextFont)
+					menuButton.leftText:SetFontObject(gameCooltip.OptionsTable.TextFont)
 				else
 					local font = SharedMedia:Fetch("font", gameCooltip.OptionsTable.TextFont)
 					local _, size, flags = menuButton.leftText:GetFont()
 					flags = leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					size = leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or size
-					menuButton.leftText:SetFont(font, size, flags)
+
+					DF:SetFontFace(menuButton.leftText, font)
+					DF:SetFontSize(menuButton.leftText, size)
+					DF:SetFontOutline(menuButton.leftText, flags)
 				end
 
 			--font settings
@@ -1099,17 +1161,20 @@ function DF:CreateCoolTip()
 					local fontFace, fontSize, fontFlags = menuButton.leftText:GetFont()
 					fontFlags = leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					fontSize = leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or fontSize
-					menuButton.leftText:SetFont(fontFace, fontSize, fontFlags)
+					DF:SetFont(menuButton.leftText, fontFace, fontSize, fontFlags)
 				else
 					local font = SharedMedia:Fetch("font", leftTextSettings[7])
 					local fontFace, fontSize, fontFlags = menuButton.leftText:GetFont()
 					--fontFace = font or fontFace
 					fontFlags = leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					fontSize = leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or fontSize
-					menuButton.leftText:SetFont(fontFace, fontSize, fontFlags)
+					DF:SetFont(menuButton.leftText, fontFace, fontSize, fontFlags)
 				end
 			else
-				menuButton.leftText:SetFont(gameCooltip.defaultFont, leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or 10, leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow)
+				--if Details222.IsPTR() then
+				--	print (gameCooltip.defaultFont, leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or 10, leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow)
+				--end
+				DF:SetFont(menuButton.leftText, parseFont(gameCooltip.defaultFont), leftTextSettings[6] or gameCooltip.OptionsTable.TextSize or 10, leftTextSettings[8] or gameCooltip.OptionsTable.TextShadow or "")
 			end
 
 			--text shadow color
@@ -1192,7 +1257,7 @@ function DF:CreateCoolTip()
 
 			if (menuButton.rightText.requiredFont) then --the language detector require this font to be used
 				local _, size, flags = menuButton.rightText:GetFont()
-				menuButton.rightText:SetFont(menuButton.rightText.requiredFont, size, flags)
+				DF:SetFont(menuButton.rightText, menuButton.rightText.requiredFont, size, flags)
 
 			elseif (gameCooltip.OptionsTable.TextFont and not rightTextSettings[7]) then
 				if (_G[gameCooltip.OptionsTable.TextFont]) then
@@ -1202,7 +1267,7 @@ function DF:CreateCoolTip()
 					local _, fontSize, fontFlags = menuButton.rightText:GetFont()
 					fontFlags = rightTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					fontSize = rightTextSettings[6] or gameCooltip.OptionsTable.TextSize or fontSize
-					menuButton.rightText:SetFont(fontFace, fontSize, fontFlags)
+					DF:SetFont(menuButton.rightText, fontFace, fontSize, fontFlags)
 				end
 
 			elseif (rightTextSettings[7]) then
@@ -1211,16 +1276,18 @@ function DF:CreateCoolTip()
 					local fontFace, fontSize, fontFlags = menuButton.rightText:GetFont()
 					fontFlags = rightTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					fontSize = rightTextSettings[6] or gameCooltip.OptionsTable.TextSize or fontSize
-					menuButton.rightText:SetFont(fontFace, fontSize, fontFlags)
+					DF:SetFont(menuButton.rightText, fontFace, fontSize, fontFlags)
 				else
 					local font = SharedMedia:Fetch("font", rightTextSettings[7])
 					local fontFace, fontSize, fontFlags = menuButton.rightText:GetFont()
 					fontFlags = rightTextSettings[8] or gameCooltip.OptionsTable.TextShadow or nil
 					fontSize = rightTextSettings[6] or gameCooltip.OptionsTable.TextSize or fontSize
-					menuButton.rightText:SetFont(fontFace, fontSize, fontFlags)
+					DF:SetFont(menuButton.rightText, fontFace, fontSize, fontFlags)
 				end
 			else
-				menuButton.rightText:SetFont(gameCooltip.defaultFont, rightTextSettings[6] or gameCooltip.OptionsTable.TextSize or 10, rightTextSettings[8] or gameCooltip.OptionsTable.TextShadow)
+				DF:SetFontFace(menuButton.rightText, parseFont(gameCooltip.defaultFont))
+				DF:SetFontSize(menuButton.rightText, rightTextSettings[6] or gameCooltip.OptionsTable.TextSize or 10)
+				DF:SetFontOutline(menuButton.rightText, rightTextSettings[8] or gameCooltip.OptionsTable.TextShadow or "")
 			end
 
 			--text shadow color
@@ -1264,7 +1331,7 @@ function DF:CreateCoolTip()
 				end
 
 				menuButton.leftIcon:Show()
-				menuButton.leftIcon:SetTexture(leftIconSettings[1])
+				menuButton.leftIcon:SetTexture(leftIconSettings[1], "CLAMP", "CLAMP", gameCooltip.OptionsTable.UseTrilinearLeft and "TRILINEAR" or "LINEAR")
 			end
 
 			textureObject:SetWidth(leftIconSettings[2])
@@ -1309,7 +1376,7 @@ function DF:CreateCoolTip()
 
 			--check if the texture passed is a texture object
 			if (type(rightIconSettings[1]) == "table" and rightIconSettings[1].GetObjectType and rightIconSettings[1]:GetObjectType() == "Texture") then
-				menuButton.rightIcon:SetSize(leftIconSettings[2], leftIconSettings[3])
+				menuButton.rightIcon:SetSize(rightIconSettings[2], rightIconSettings[3])
 				menuButton.rightIcon:SetColorTexture(0.0156, 0.047, 0.1215, 1)
 
 				textureObject = rightIconSettings[1]
@@ -1331,7 +1398,7 @@ function DF:CreateCoolTip()
 				end
 
 				menuButton.rightIcon:Show()
-				menuButton.rightIcon:SetTexture(rightIconSettings[1])
+				menuButton.rightIcon:SetTexture(rightIconSettings[1], "CLAMP", "CLAMP", gameCooltip.OptionsTable.UseTrilinearRight and "TRILINEAR" or "LINEAR")
 			end
 
 			menuButton.rightIcon:SetWidth(rightIconSettings[2])
@@ -1386,34 +1453,81 @@ function DF:CreateCoolTip()
 			menuButton.rightText:SetHeight(gameCooltip.OptionsTable.RightTextHeight)
 		end
 
-		--string length
-		if (not isSecondFrame) then --main frame
-			if (not gameCooltip.OptionsTable.FixedWidth) then
-				if (gameCooltip.Type == 1 or gameCooltip.Type == 2) then
-					local stringWidth = menuButton.leftText:GetStringWidth() + menuButton.rightText:GetStringWidth() + menuButton.leftIcon:GetWidth() + menuButton.rightIcon:GetWidth() + 10
-					if (stringWidth > frame.w) then
-						frame.w = stringWidth
+		local leftTextWidth = menuButton.leftText:GetStringWidth()
+		local rightTextWidth = menuButton.rightText:GetStringWidth()
+		local leftTextHeight = menuButton.leftText:GetStringHeight()
+		local rightTextHeight = menuButton.rightText:GetStringHeight()
+		local leftIconWidth = menuButton.leftIcon:GetWidth()
+		local rightIconWidth = menuButton.rightIcon:GetWidth()
+
+		--print("is secret: leftTextWidth", issecretvalue(leftTextWidth))
+		--print("is secret: rightTextWidth", issecretvalue(rightTextWidth))
+		--print("is secret: leftIconWidth", issecretvalue(leftIconWidth))
+		--print("is secret: rightIconWidth", issecretvalue(rightIconWidth))
+		--print("is secret: leftTextHeight", issecretvalue(leftTextHeight))
+		--print("is secret: rightTextHeight", issecretvalue(rightTextHeight))
+
+		local lengthIsSecret = issecretvalue(leftTextWidth) or issecretvalue(rightTextWidth) or issecretvalue(leftIconWidth) or issecretvalue(rightIconWidth) or issecretvalue(leftTextHeight) or issecretvalue(rightTextHeight)
+
+		if not lengthIsSecret then
+			--string length
+			if (not isSecondFrame) then --main frame
+				if (not gameCooltip.OptionsTable.FixedWidth) then
+					if (gameCooltip.Type == 1 or gameCooltip.Type == 2) then
+						local stringWidth = leftTextWidth + rightTextWidth + leftIconWidth + rightIconWidth + 10
+						if (stringWidth > frame.w) then
+							frame.w = stringWidth
+						end
 					end
+				else
+					menuButton.leftText:SetWidth(gameCooltip.OptionsTable.FixedWidth - leftIconWidth - rightTextWidth - rightIconWidth - 22)
 				end
 			else
-				menuButton.leftText:SetWidth(gameCooltip.OptionsTable.FixedWidth - menuButton.leftIcon:GetWidth() - menuButton.rightText:GetStringWidth() - menuButton.rightIcon:GetWidth() - 22)
+				if (not gameCooltip.OptionsTable.FixedWidthSub) then
+					if (gameCooltip.Type == 1 or gameCooltip.Type == 2) then
+						local stringWidth = leftTextWidth + rightTextWidth + leftIconWidth + rightIconWidth
+						if (stringWidth > frame.w) then
+							frame.w = stringWidth
+						end
+					end
+				else
+					menuButton.leftText:SetWidth(gameCooltip.OptionsTable.FixedWidthSub - leftIconWidth - 12)
+				end
+			end
+
+			local height = max(menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight(), leftTextHeight, rightTextHeight)
+			menuButton.measuredHeight = height
+			if (height > frame.hHeight) then
+				frame.hHeight = height
 			end
 		else
-			if (not gameCooltip.OptionsTable.FixedWidthSub) then
-				if (gameCooltip.Type == 1 or gameCooltip.Type == 2) then
-					local stringWidth = menuButton.leftText:GetStringWidth() + menuButton.rightText:GetStringWidth() + menuButton.leftIcon:GetWidth() + menuButton.rightIcon:GetWidth()
-					if (stringWidth > frame.w) then
-						frame.w = stringWidth
-					end
-				end
-			else
-				menuButton.leftText:SetWidth(gameCooltip.OptionsTable.FixedWidthSub - menuButton.leftIcon:GetWidth() - 12)
+			--sizes are secret, the line can't be measured: use the defaults so lines don't stack on top of each other
+			menuButton.measuredHeight = nil
+			if (gameCooltip.default_height > frame.hHeight) then
+				frame.hHeight = gameCooltip.default_height
 			end
-		end
 
-		local height = max(menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight(), menuButton.leftText:GetStringHeight(), menuButton.rightText:GetStringHeight())
-		if (height > frame.hHeight) then
-			frame.hHeight = height
+			--only known numbers can be used here
+			local knownLeftIconWidth = issecretvalue(leftIconWidth) and 0 or leftIconWidth
+			local knownRightIconWidth = issecretvalue(rightIconWidth) and 0 or rightIconWidth
+			local knownRightTextWidth = issecretvalue(rightTextWidth) and 0 or rightTextWidth
+
+			local fixedWidth
+			if (isSecondFrame) then
+				fixedWidth = gameCooltip.OptionsTable.FixedWidthSub
+			else
+				fixedWidth = gameCooltip.OptionsTable.FixedWidth
+			end
+
+			if (not fixedWidth) then
+				if (gameCooltip.Type == 1 or gameCooltip.Type == 2) then
+					frame.w = max(frame.w, defaultLineWidth)
+				end
+			elseif (isSecondFrame) then
+				menuButton.leftText:SetWidth(fixedWidth - knownLeftIconWidth - 12)
+			else
+				menuButton.leftText:SetWidth(fixedWidth - knownLeftIconWidth - knownRightTextWidth - knownRightIconWidth - 22)
+			end
 		end
 
 		--override the text width if this line has a custom width
@@ -1447,15 +1561,25 @@ function DF:CreateCoolTip()
 		menuButton.spark:SetVertexColor(DF:ParseColors(sparkColor))
 		menuButton.spark:SetAlpha(sparkAlpha)
 
+		local statusbarValue = menuButton.statusbar:GetValue()
+		local statusbarWidth = menuButton.statusbar:GetWidth()
+		if (issecretvalue(statusbarValue) or issecretvalue(statusbarWidth)) then
+			menuButton.spark:Hide()
+			menuButton.spark2:Hide()
+			return
+		end
+
 		menuButton.spark:ClearAllPoints()
-		menuButton.spark:SetPoint("left", menuButton.statusbar, "left", (menuButton.statusbar:GetValue() * (menuButton.statusbar:GetWidth() / 100)) - 5 + positionXOffset, 0 + positionYOffset)
+		menuButton.spark:SetPoint("left", menuButton.statusbar, "left", (statusbarValue * (statusbarWidth / 100)) - 5 + positionXOffset, 0 + positionYOffset)
 		menuButton.spark2:ClearAllPoints()
-		menuButton.spark2:SetPoint("left", menuButton.statusbar, "left", menuButton.statusbar:GetValue() * (menuButton.statusbar:GetWidth()/100) - 16 + positionXOffset, 0 + positionYOffset)
+		menuButton.spark2:SetPoint("left", menuButton.statusbar, "left", statusbarValue * (statusbarWidth/100) - 16 + positionXOffset, 0 + positionYOffset)
 	end
 
 	function gameCooltip:StatusBar(menuButton, statusBarSettings)
 		if (statusBarSettings) then
-			menuButton.statusbar:SetValue(Clamp(statusBarSettings[1], 0, maxStatusBarValue))
+			if not issecretvalue or not issecretvalue(statusBarSettings[1]) then
+				menuButton.statusbar:SetValue(Clamp(statusBarSettings[1], 0, maxStatusBarValue))
+			end
 			menuButton.statusbar:SetStatusBarColor(statusBarSettings[2], statusBarSettings[3], statusBarSettings[4], statusBarSettings[5])
 			menuButton.statusbar:SetHeight(20 + (gameCooltip.OptionsTable.StatusBarHeightMod or 0))
 
@@ -1520,6 +1644,33 @@ function DF:CreateCoolTip()
 		end
 	end
 
+	--the size of a line is secret while its frame is anchored to a secret frame, use a default size when this happens
+	local getLineWidth = function(menuButton)
+		local leftTextWidth = menuButton.leftText:GetStringWidth()
+		local rightTextWidth = menuButton.rightText:GetStringWidth()
+		local leftIconWidth = menuButton.leftIcon:GetWidth()
+		local rightIconWidth = menuButton.rightIcon:GetWidth()
+
+		if (issecretvalue(leftTextWidth) or issecretvalue(rightTextWidth) or issecretvalue(leftIconWidth) or issecretvalue(rightIconWidth)) then
+			return defaultLineWidth
+		end
+
+		return leftTextWidth + rightTextWidth + leftIconWidth + rightIconWidth
+	end
+
+	local getLineHeight = function(menuButton)
+		local leftTextHeight = menuButton.leftText:GetStringHeight()
+		local rightTextHeight = menuButton.rightText:GetStringHeight()
+		local leftIconHeight = menuButton.leftIcon:GetHeight()
+		local rightIconHeight = menuButton.rightIcon:GetHeight()
+
+		if (issecretvalue(leftTextHeight) or issecretvalue(rightTextHeight) or issecretvalue(leftIconHeight) or issecretvalue(rightIconHeight)) then
+			return gameCooltip.default_height
+		end
+
+		return max(leftTextHeight, rightTextHeight, leftIconHeight, rightIconHeight)
+	end
+
 	function gameCooltip:SetupMainButton(menuButton, index)
 		menuButton.index = index
 		--setup texts and icons
@@ -1531,7 +1682,7 @@ function DF:CreateCoolTip()
 
 		--string length
 		if (not gameCooltip.OptionsTable.FixedWidth) then
-			local stringWidth = menuButton.leftText:GetStringWidth() + menuButton.rightText:GetStringWidth() + menuButton.leftIcon:GetWidth() + menuButton.rightIcon:GetWidth()
+			local stringWidth = getLineWidth(menuButton)
 			if (stringWidth > frame1.w) then
 				frame1.w = stringWidth
 			end
@@ -1567,7 +1718,7 @@ function DF:CreateCoolTip()
 		DF:FadeFrame(menuButton, 0)
 
 		--string length
-		local stringWidth = menuButton.leftText:GetStringWidth() + menuButton.rightText:GetStringWidth() + menuButton.leftIcon:GetWidth() + menuButton.rightIcon:GetWidth()
+		local stringWidth = getLineWidth(menuButton)
 		if (stringWidth > frame2.w) then
 			frame2.w = stringWidth
 		end
@@ -1911,13 +2062,13 @@ function DF:CreateCoolTip()
 
 			--height
 			if (gameCooltip.OptionsTable.AlignAsBlizzTooltip) then
-				local height = max(2, menuButton.leftText:GetStringHeight(), menuButton.rightText:GetStringHeight(), menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight(), gameCooltip.OptionsTable.AlignAsBlizzTooltipForceHeight or 2)
+				local height = max(2, getLineHeight(menuButton), gameCooltip.OptionsTable.AlignAsBlizzTooltipForceHeight or 2)
 				menuButton:SetHeight(height)
 				menuButton:SetPoint("top", frame2, "top", 0, heightValue)
 				heightValue = heightValue + (height * -1)
 
 			elseif (gameCooltip.OptionsTable.IgnoreButtonAutoHeight) then
-				local height = max(menuButton.leftText:GetStringHeight(), menuButton.rightText:GetStringHeight(), menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight())
+				local height = getLineHeight(menuButton)
 				menuButton:SetHeight(height)
 				menuButton:SetPoint("top", frame2, "top", 0, heightValue)
 				heightValue = heightValue + (height * -1) + spacing + (gameCooltip.OptionsTable.ButtonsYMod or 0)
@@ -1973,7 +2124,7 @@ function DF:CreateCoolTip()
 				PixelUtil.SetHeight(frame2, newHeight + heightMod)
 
 			else
-				local newHeight = (frame2.hHeight * gameCooltip.Indexes) + 8 + ((gameCooltip.OptionsTable.ButtonsYMod or 0) * -1)
+				local newHeight = (frame2.hHeight * #LeftTextTableSub) + 8 + ((gameCooltip.OptionsTable.ButtonsYMod or 0) * -1)
 				PixelUtil.SetHeight(frame2, max(newHeight + heightMod, 22))
 			end
 		end
@@ -1998,11 +2149,13 @@ function DF:CreateCoolTip()
 
 		--hole in the code: the sub-tooltip point should be handled by the sabe function that handle the sub-menu point
 		local frame2CenterX = frame2:GetCenter()
-		if (frame2CenterX) then
-			local frame2HalfWidth = frame2:GetWidth() / 2
+		local frame2Width = frame2:GetWidth()
+		if (frame2CenterX and not issecretvalue(frame2CenterX) and not issecretvalue(frame2Width)) then
+			local frame2HalfWidth = frame2Width / 2
 			local frame1CenterX = frame1:GetCenter()
-			if (frame1CenterX) then
-				local frame1HalfWidth = frame1:GetWidth() / 2
+			local frame1Width = frame1:GetWidth()
+			if (frame1CenterX and not issecretvalue(frame1CenterX) and not issecretvalue(frame1Width)) then
+				local frame1HalfWidth = frame1Width / 2
 				local frame1EndPoint = frame1CenterX + frame1HalfWidth - 3
 				local frame2StartPoint = frame2CenterX - frame2HalfWidth
 
@@ -2159,13 +2312,13 @@ function DF:CreateCoolTip()
 
 			--height
 			if (gameCooltip.OptionsTable.AlignAsBlizzTooltip) then
-				local height = max(2, menuButton.leftText:GetStringHeight(), menuButton.rightText:GetStringHeight(), menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight(), gameCooltip.OptionsTable.AlignAsBlizzTooltipForceHeight or 2)
+				local height = max(2, getLineHeight(menuButton), gameCooltip.OptionsTable.AlignAsBlizzTooltipForceHeight or 2)
 				menuButton:SetHeight(height)
 				menuButton:SetPoint("top", frame1, "top", 0, heightValue)
 				heightValue = heightValue + (height * -1)
 
 			elseif (gameCooltip.OptionsTable.IgnoreButtonAutoHeight) then
-				local height = max(menuButton.leftText:GetStringHeight(), menuButton.rightText:GetStringHeight(), menuButton.leftIcon:GetHeight(), menuButton.rightIcon:GetHeight())
+				local height = getLineHeight(menuButton)
 				menuButton:SetHeight(height)
 				menuButton:SetPoint("top", frame1, "top", 0, heightValue)
 				heightValue = heightValue + (height * -1) + spacing + (gameCooltip.OptionsTable.ButtonsYMod or 0)
@@ -2466,10 +2619,11 @@ function DF:CreateCoolTip()
 		if (not xOffset) then
 			--check if cooltip is out of screen bounds
 			local centerX = frame1:GetCenter()
+			local frame1Width = frame1:GetWidth()
 
-			if (centerX) then
+			if (centerX and not issecretvalue(centerX) and not issecretvalue(frame1Width)) then
 				local screenWidth = GetScreenWidth()
-				local halfScreenWidth = frame1:GetWidth() / 2
+				local halfScreenWidth = frame1Width / 2
 
 				if (centerX + halfScreenWidth > screenWidth) then
 					--out of right side
@@ -2494,9 +2648,10 @@ function DF:CreateCoolTip()
 			--check if cooltip is out of screen bounds
 			local _, centerY = frame1:GetCenter()
 			local screenHeight = GetScreenHeight()
-			local helpScreenHeight = frame1:GetHeight() / 2
+			local frame1Height = frame1:GetHeight()
 
-			if (centerY) then
+			if (centerY and not issecretvalue(centerY) and not issecretvalue(frame1Height)) then
+				local helpScreenHeight = frame1Height / 2
 				if (centerY + helpScreenHeight > screenHeight) then
 					--out of top side
 					local moveDownOffset = (centerY + helpScreenHeight) - screenHeight
@@ -2520,21 +2675,23 @@ function DF:CreateCoolTip()
 			return gameCooltip:SetMyPoint(host, bHadXPositionOutOfScreen and xOffset or 0, bHadYPositionOutOfScreen and yOffset or 0)
 		end
 
-		if (frame2:IsShown() and not gameCooltip.overlap_checked) then
+		if (frame2:IsShown() and not gameCooltip.overlapChecked) then
 			local frame2CenterX = frame2:GetCenter()
-			if (frame2CenterX) then
-				local frame2HalfWidth = frame2:GetWidth() / 2
+			local frame2Width = frame2:GetWidth()
+			if (frame2CenterX and not issecretvalue(frame2CenterX) and not issecretvalue(frame2Width)) then
+				local frame2HalfWidth = frame2Width / 2
 				local frame1CenterX = frame1:GetCenter()
-				if (frame1CenterX) then
-					local frame1HalfWidth = frame1:GetWidth() / 2
+				local frame1Width = frame1:GetWidth()
+				if (frame1CenterX and not issecretvalue(frame1CenterX) and not issecretvalue(frame1Width)) then
+					local frame1HalfWidth = frame1Width / 2
 					local frame1EndPoint = frame1CenterX + frame1HalfWidth - 3
 					local frame2StartPoint = frame2CenterX - frame2HalfWidth
 
 					if (frame2StartPoint < frame1EndPoint) then
-						gameCooltip.overlap_checked = true
+						gameCooltip.overlapChecked = true
 						frame2:ClearAllPoints()
 						frame2:SetPoint("bottomright", frame1, "bottomleft", 4, 0)
-						gameCooltip.frame2_leftside = true
+						gameCooltip.frame2_IsOnLeftside = true
 						return gameCooltip:SetMyPoint(host, gameCooltip.internal_x_mod , gameCooltip.internal_y_mod)
 					end
 				end
@@ -2545,11 +2702,13 @@ function DF:CreateCoolTip()
 	function gameCooltip:CheckOverlap()
 		if (frame2:IsShown()) then
 			local xCenter = frame2:GetCenter()
-			if (xCenter) then
-				local frame2WidthHalf = frame2:GetWidth() / 2
+			local frame2Width = frame2:GetWidth()
+			if (xCenter and not issecretvalue(xCenter) and not issecretvalue(frame2Width)) then
+				local frame2WidthHalf = frame2Width / 2
 				local frame1XCenter = frame1:GetCenter()
-				if (frame1XCenter) then
-					local frame1WidthHalf = frame1:GetWidth() / 2
+				local frame1Width = frame1:GetWidth()
+				if (frame1XCenter and not issecretvalue(frame1XCenter) and not issecretvalue(frame1Width)) then
+					local frame1WidthHalf = frame1Width / 2
 					local frame1EndPoint = frame1XCenter + frame1WidthHalf - 3
 					local frame2StartPoint = xCenter - frame2WidthHalf
 					if (frame2StartPoint < frame1EndPoint) then
@@ -2786,6 +2945,12 @@ function DF:CreateCoolTip()
 ----------------------------------------------------------------------
 	--wipe all data ~reset
 	function gameCooltip:Reset(fromPreset)
+		if (DF.IsAddonApocalypseWow()) then
+			--the last host can make the size of frame1 secret, drop that anchor before anything measures the frame
+			frame1:ClearAllPoints()
+			frame1:SetPoint("center", UIParent, "center", 0, 0)
+		end
+
 		frame2:ClearAllPoints()
 		frame2:SetPoint("bottomleft", frame1, "bottomright", 4, 0)
 		frame1:SetWidth(170)
@@ -3058,6 +3223,77 @@ function DF:CreateCoolTip()
 	end
 
 ----------------------------------------------------------------------
+	function gameCooltip:AddStatusBar_MaxValue(statusbarValue, statusbarMaxValue, menuType, colorRed, colorGreen, colorBlue, colorAlpha, statusbarGlow, backgroundBar, barTexture)
+		--need a previous line
+		if (gameCooltip.Indexes == 0) then
+			return gameCooltip:PrintDebug("AddStatusBar() requires an already added line (Cooltip:AddLine()).")
+		end
+
+		--check data integrity
+		if (type(statusbarValue) ~= "number") then
+			return
+		end
+
+		menuType = gameCooltip:ParseMenuType(menuType)
+
+		if (type(colorRed) == "table" or type(colorRed) == "string") then
+			statusbarGlow, backgroundBar, colorRed, colorGreen, colorBlue, colorAlpha = colorGreen, colorBlue, DF:ParseColors(colorRed)
+
+		elseif (type(colorRed) == "boolean") then
+			backgroundBar = colorGreen
+			statusbarGlow = colorRed
+			colorRed, colorGreen, colorBlue, colorAlpha = 1, 1, 1, 1
+		end
+
+		local frameTable
+		local statusbarTable
+
+		if (menuType == CONST_MENU_TYPE_MAINMENU) then
+			frameTable = gameCooltip.StatusBarTable
+			if (gameCooltip.isSpecial) then
+				statusbarTable = {}
+				insert(frameTable, gameCooltip.Indexes, statusbarTable)
+			else
+				statusbarTable = frameTable[gameCooltip.Indexes]
+				if (not statusbarTable) then
+					statusbarTable = {}
+					insert(frameTable, gameCooltip.Indexes, statusbarTable)
+				end
+			end
+
+		elseif (menuType == CONST_MENU_TYPE_SUBMENU) then
+			frameTable = gameCooltip.StatusBarTableSub
+			local subMenuContainerStatusBar = frameTable[gameCooltip.Indexes]
+			if (not subMenuContainerStatusBar) then
+				subMenuContainerStatusBar = {}
+				frameTable[gameCooltip.Indexes] = subMenuContainerStatusBar
+			end
+
+			if (gameCooltip.isSpecial) then
+				statusbarTable = {}
+				insert(subMenuContainerStatusBar, gameCooltip.SubIndexes, statusbarTable)
+			else
+				statusbarTable = subMenuContainerStatusBar[gameCooltip.SubIndexes]
+				if (not statusbarTable) then
+					statusbarTable = {}
+					insert(subMenuContainerStatusBar, gameCooltip.SubIndexes, statusbarTable)
+				end
+			end
+		else
+			return gameCooltip:PrintDebug("AddStatusBar() unknown menuType.", menuType)
+		end
+
+		statusbarTable[1] = statusbarValue
+		statusbarTable[2] = colorRed
+		statusbarTable[3] = colorGreen
+		statusbarTable[4] = colorBlue
+		statusbarTable[5] = colorAlpha
+		statusbarTable[6] = statusbarGlow
+		statusbarTable[7] = backgroundBar
+		statusbarTable[8] = barTexture
+		statusbarTable[9] = statusbarMaxValue
+	end
+
 	--adds a statusbar to the last line added.
 	--only works with cooltip type2 (tooltip with bars)
 	--parameters: value [, color red, color green, color blue, color alpha [, glow]]
@@ -3247,7 +3483,8 @@ function DF:CreateCoolTip()
 			frame = frame2
 		end
 
-		if (backdrop) then
+		--SetBackdrop does math with the frame size, it fails if the size is secret
+		if (backdrop and not issecretvalue(frame:GetWidth()) and not issecretvalue(frame:GetHeight())) then
 			frame:SetBackdrop(backdrop)
 		end
 		if (backdropcolor) then
@@ -3984,6 +4221,591 @@ function DF:CreateCoolTip()
 		host:HookScript("OnLeave", function()
 			gameCooltip:Hide()
 		end)
+	end
+
+	--debug panel: only reads the cooltip from hooks, nothing above this line knows about it
+	if (CONST_COOLTIP_DEBUG_PANEL) then
+		local maxHistory = 30
+		local history = {}
+		local viewIndex --nil while following the latest cooltip
+		local currentText = ""
+		local lastPreset = "none"
+		local defaultOptions --the options as they are after a Reset(), anything different from this is not default
+		local optionSources = {} --the code which gave each option its value
+		local lineData = {[frame1] = {}, [frame2] = {}} --what each line measured while being built
+		local lineCount = {[frame1] = 0, [frame2] = 0}
+		local pendingInfo = {} --the state of the build in progress, used if it never finishes
+		local lastResize = {} --the sizes on the last OnSizeChanged of each frame
+		local secretResizes = {[frame1] = 0, [frame2] = 0}
+		local minLineHeight = 8 --a line height under this is flagged on the panel
+		local nextEntryId = 1
+		local refreshPanel
+
+		--values go through here before anything else, a secret can't be compared, used in math or added to a text
+		local debugValue
+		debugValue = function(value, bInsideTable)
+			if (issecretvalue(value)) then
+				return "<secret>"
+			end
+
+			local valueType = type(value)
+			if (valueType == "number") then
+				return (format("%.2f", value):gsub("%.00$", ""))
+
+			elseif (valueType == "string") then
+				return '"' .. value:sub(1, 100):gsub("|", "||"):gsub("\n", "\\n") .. '"'
+
+			elseif (valueType == "table") then
+				if (value.GetObjectType) then
+					local name = value:GetName()
+					if (issecretvalue(name)) then
+						return "<secret name>"
+					end
+					return name or ("<unnamed " .. debugValue(value:GetObjectType()) .. ">")
+				end
+
+				if (bInsideTable) then
+					return "{...}"
+				end
+
+				local keys = {}
+				for key in pairs(value) do
+					keys[#keys+1] = key
+				end
+				table.sort(keys, function(key1, key2)
+					local bKey1IsNumber, bKey2IsNumber = type(key1) == "number", type(key2) == "number"
+					if (bKey1IsNumber ~= bKey2IsNumber) then
+						return bKey1IsNumber
+					elseif (bKey1IsNumber) then
+						return key1 < key2
+					end
+					return tostring(key1) < tostring(key2)
+				end)
+
+				local parts = {}
+				for i = 1, min(#keys, 14) do
+					local key = keys[i]
+					parts[#parts+1] = (type(key) == "number" and "" or (tostring(key) .. "=")) .. debugValue(value[key], true)
+				end
+				return "{" .. table.concat(parts, ", ") .. (#keys > 14 and ", ..." or "") .. "}"
+			end
+
+			return tostring(value)
+		end
+
+		local read = function(object, methodName, ...)
+			if (object and object[methodName]) then
+				return debugValue((object[methodName](object, ...)))
+			end
+			return "nil"
+		end
+
+		local isNumber = function(value)
+			return not issecretvalue(value) and type(value) == "number"
+		end
+
+		local readSize = function(object)
+			return read(object, "GetWidth") .. " x " .. read(object, "GetHeight")
+		end
+
+		local readPoints = function(region)
+			local numPoints = region:GetNumPoints()
+			if (not isNumber(numPoints)) then
+				return "<secret>"
+			end
+
+			local points = {}
+			for i = 1, numPoints do
+				local point, relativeTo, relativePoint, x, y = region:GetPoint(i)
+				points[#points+1] = debugValue(point) .. " to " .. debugValue(relativeTo) .. " " .. debugValue(relativePoint) .. " " .. debugValue(x) .. ", " .. debugValue(y)
+			end
+			return table.concat(points, "  ;  ")
+		end
+
+		local readSecrets = function(object)
+			return "anchoring " .. read(object, "IsAnchoringSecret") .. " aspect " .. read(object, "HasAnySecretAspect")
+		end
+
+		--the first code out of this file in the call stack
+		local getCaller = function()
+			for line in debugstack(1, 12, 0):gmatch("[^\n]+") do
+				if (not line:find("cooltip.lua", 1, true) and not line:find("[C]", 1, true) and not line:find("tail call", 1, true)) then
+					local source = line:gsub('%[string "@?', ""):gsub('"%]', ""):gsub("Interface[/\\]AddOns[/\\]", "")
+					return source:match("^(.-:%d+)") or source
+				end
+			end
+			return "cooltip internal"
+		end
+
+		local readOptions = function()
+			local options = {}
+			for name, value in pairs(gameCooltip.OptionsTable) do
+				options[name] = debugValue(value)
+			end
+			return options
+		end
+
+		local readChangedOptions = function()
+			local options = readOptions()
+			local names = {}
+			for name, value in pairs(options) do
+				if (not defaultOptions or defaultOptions[name] ~= value) then
+					names[#names+1] = name
+				end
+			end
+			for name in pairs(defaultOptions or {}) do
+				if (not options[name]) then
+					names[#names+1] = name
+				end
+			end
+			table.sort(names)
+
+			local changed = {}
+			for _, name in ipairs(names) do
+				local text = name .. " = " .. (options[name] or "nil")
+				if (defaultOptions and defaultOptions[name]) then
+					text = text .. "   (default " .. defaultOptions[name] .. ")"
+				end
+				if (optionSources[name]) then
+					text = text .. "   set by " .. optionSources[name]
+				end
+				changed[#changed+1] = text
+			end
+			return changed
+		end
+
+		--these decide the position of the lines, always shown even when they are default
+		local readSpacingOptions = function()
+			local spacing = {}
+			for _, name in ipairs({"IgnoreButtonAutoHeight", "AlignAsBlizzTooltip", "FixedHeight", "FixedHeightSub", "HeighMod", "HeighModSub", "TopBorderSize", "ButtonHeightMod", "ButtonHeightModSub", "ButtonsYMod", "ButtonsYModSub", "YSpacingMod", "YSpacingModSub", "TextHeightMod", "IconHeightMod", "IconSize"}) do
+				spacing[#spacing+1] = name .. "=" .. debugValue(gameCooltip.OptionsTable[name])
+			end
+			return table.concat(spacing, "  ")
+		end
+
+		--every simple value of the cooltip, this way a new field shows up here without changing this code
+		local readFields = function()
+			local names = {}
+			for name, value in pairs(gameCooltip) do
+				local valueType = type(value)
+				if (valueType == "number" or valueType == "string" or valueType == "boolean") then
+					names[#names+1] = name
+				end
+			end
+			table.sort(names)
+
+			local fields = {}
+			for _, name in ipairs(names) do
+				fields[#fields+1] = name .. "=" .. debugValue(gameCooltip[name])
+			end
+			fields[#fields+1] = "selectedAnchor=" .. debugValue(gameCooltip.selectedAnchor)
+			return table.concat(fields, "  ")
+		end
+
+		local describeLines = function(frame, lines, count)
+			local usedDefault = 0
+			for lineIndex = 1, count do
+				if (lines[lineIndex] and lines[lineIndex].bUsedDefaultHeight) then
+					usedDefault = usedDefault + 1
+				end
+			end
+			return {name = debugValue(frame), lines = lines, count = count, usedDefault = usedDefault, width = debugValue(frame.w), lineHeight = debugValue(frame.hHeight), bLineHeightTooSmall = count > 0 and frame.hHeight < minLineHeight}
+		end
+
+		--the lines measured since the last time this was called
+		local takeBuiltLines = function(frame)
+			local frameData = describeLines(frame, lineData[frame], lineCount[frame])
+			lineData[frame] = {}
+			lineCount[frame] = 0
+			return frameData
+		end
+
+		local readEdge = function(edge)
+			if (not edge) then
+				return "none"
+			end
+			return readSize(edge) .. "  shown " .. read(edge, "IsShown") .. "  alpha " .. read(edge, "GetAlpha") .. "  color " .. debugValue({edge:GetVertexColor()}) .. "  points: " .. readPoints(edge)
+		end
+
+		--finds the textures of the frame which are larger than the frame, whatever they are
+		local readOversizedRegions = function(frame)
+			local frameWidth, frameHeight = frame:GetWidth(), frame:GetHeight()
+			if (not isNumber(frameWidth) or not isNumber(frameHeight)) then
+				return "not checked, the frame size is secret"
+			end
+
+			local found = {}
+			for _, region in ipairs({frame:GetRegions()}) do
+				local width, height = region:GetWidth(), region:GetHeight()
+				if ((isNumber(width) and width > frameWidth + 10) or (isNumber(height) and height > frameHeight + 10)) then
+					found[#found+1] = debugValue(region) .. " " .. readEdge(region)
+				end
+			end
+			return #found > 0 and ("\n    " .. table.concat(found, "\n    ")) or "none"
+		end
+
+		--runs on the next frame, when the game finished positioning everything
+		local readLayout = function(entry)
+			for frameIndex, frame in ipairs({frame1, frame2}) do
+				local frameData = entry.frames[frameIndex]
+				local edges = frame.BorderEdgeTextures or {}
+				frameData.layout = {
+					"size " .. readSize(frame) .. "   left " .. read(frame, "GetLeft") .. " top " .. read(frame, "GetTop") .. " right " .. read(frame, "GetRight") .. " bottom " .. read(frame, "GetBottom"),
+					"shown " .. read(frame, "IsShown") .. " alpha " .. read(frame, "GetAlpha") .. " scale " .. read(frame, "GetScale") .. " effective scale " .. read(frame, "GetEffectiveScale") .. " strata " .. read(frame, "GetFrameStrata") .. " level " .. read(frame, "GetFrameLevel") .. " parent " .. debugValue(frame:GetParent()),
+					"points: " .. readPoints(frame),
+					"secrets: " .. readSecrets(frame),
+					"rounded corners: created " .. debugValue(frame.HaveRoundedCorners) .. "  turned off " .. debugValue(frame.disabled),
+					"edge top: " .. readEdge(edges.Top),
+					"edge bottom: " .. readEdge(edges.Bottom),
+					"edge left: " .. readEdge(edges.Left),
+					"edge right: " .. readEdge(edges.Right),
+					"last resize: " .. (lastResize[frame] or "none") .. "  (a secret value here makes the border keep its old size)  secret resizes " .. secretResizes[frame],
+					"textures larger than the frame: " .. readOversizedRegions(frame),
+					"backdrop: " .. debugValue(frame:GetBackdrop()),
+				}
+
+				local previousTop, previousBottom
+				for lineIndex = 1, frameData.count do
+					local line = frame.Lines[lineIndex]
+					local data = frameData.lines[lineIndex]
+					if (line and data) then
+						local top, bottom = line:GetTop(), line:GetBottom()
+						local gapText, pitchText = "nil", "nil"
+						if (isNumber(previousTop) and isNumber(previousBottom) and isNumber(top)) then
+							gapText = debugValue(previousBottom - top)
+							pitchText = debugValue(previousTop - top)
+						end
+						previousTop, previousBottom = top, bottom
+
+						data.layout = {
+							"after layout: line " .. readSize(line) .. "  top " .. debugValue(top) .. " bottom " .. debugValue(bottom) .. "  gap to previous line " .. gapText .. "  distance from previous top " .. pitchText .. "  shown " .. read(line, "IsShown"),
+							"statusbar " .. readSize(line.statusbar) .. "  leftText " .. readSize(line.leftText) .. "  rightText " .. readSize(line.rightText) .. "  leftIcon " .. readSize(line.leftIcon),
+							"points: " .. readPoints(line),
+							"secrets: line " .. readSecrets(line) .. "  statusbar " .. readSecrets(line.statusbar) .. "  leftText " .. readSecrets(line.leftText) .. "  rightText " .. readSecrets(line.rightText) .. "  leftIcon " .. readSecrets(line.leftIcon),
+						}
+					end
+				end
+			end
+		end
+
+		--once per frame no matter how many cooltips were built
+		local bUpdateScheduled = false
+		local updateOnNextFrame = function()
+			local entry = history[#history]
+			if (entry and not entry.bUnfinished) then
+				readLayout(entry)
+			end
+			refreshPanel()
+		end
+
+		local scheduleUpdate = function()
+			if (bUpdateScheduled) then
+				return
+			end
+			bUpdateScheduled = true
+			C_Timer.After(0, function()
+				bUpdateScheduled = false
+				xpcall(updateOnNextFrame, geterrorhandler())
+			end)
+		end
+
+		local renderEntry = function(entry)
+			local out = {
+				"build #" .. entry.id .. "  " .. entry.builder .. "  " .. entry.time .. "  combat " .. entry.combat,
+				"shown by " .. entry.caller .. "  host " .. entry.host .. "  preset " .. entry.preset,
+				entry.bUnfinished and "!! THIS BUILD STOPPED BEFORE THE END, an error happened while building it" or "",
+				"",
+				"cooltip values: " .. entry.fields,
+				"",
+				"line spacing options: " .. entry.spacing,
+				"",
+				"options not default:" .. (entry.bKnowsDefaults and "" or "   (defaults not known yet, showing all)"),
+			}
+			for _, text in ipairs(entry.options) do
+				out[#out+1] = "  " .. text
+			end
+
+			for _, frameData in ipairs(entry.frames) do
+				out[#out+1] = ""
+				out[#out+1] = "---- " .. frameData.name .. " ----  lines built " .. frameData.count
+				out[#out+1] = "at build: height used for each line " .. frameData.lineHeight .. "  width " .. frameData.width .. "  lines which used the default height " .. frameData.usedDefault .. " of " .. frameData.count .. (frameData.bLineHeightTooSmall and "  !! LINE HEIGHT UNDER " .. minLineHeight or "")
+				for _, text in ipairs(frameData.layout or {"after layout: not read"}) do
+					out[#out+1] = text
+				end
+
+				for lineIndex = 1, frameData.count do
+					local data = frameData.lines[lineIndex]
+					if (data) then
+						out[#out+1] = ""
+						out[#out+1] = "#" .. lineIndex .. " " .. data.built[1]
+						for builtIndex = 2, #data.built do
+							out[#out+1] = "   " .. data.built[builtIndex]
+						end
+						for _, text in ipairs(data.layout or {}) do
+							out[#out+1] = "   " .. text
+						end
+					end
+				end
+			end
+
+			return table.concat(out, "\n")
+		end
+
+		local readEntryInfo = function()
+			return {
+				time = date("%H:%M:%S"),
+				combat = debugValue(InCombatLockdown()),
+				caller = getCaller(),
+				host = debugValue(gameCooltip.Host),
+				preset = lastPreset,
+				fields = readFields(),
+				spacing = readSpacingOptions(),
+				options = readChangedOptions(),
+				bKnowsDefaults = defaultOptions ~= nil,
+			}
+		end
+
+		local addEntry = function(entry, builderName)
+			entry.id = nextEntryId
+			entry.builder = builderName
+			nextEntryId = nextEntryId + 1
+
+			history[#history+1] = entry
+			if (#history > maxHistory) then
+				table.remove(history, 1)
+				if (viewIndex) then
+					viewIndex = max(viewIndex - 1, 1)
+				end
+			end
+
+			scheduleUpdate()
+		end
+
+		local storeUnfinishedBuild = function(frame)
+			local entry = pendingInfo[frame] or readEntryInfo()
+			entry.bUnfinished = true
+			--a failed sub menu doesn't own the lines of the main frame
+			entry.frames = {frame == frame1 and takeBuiltLines(frame1) or describeLines(frame1, {}, 0), takeBuiltLines(frame2)}
+			addEntry(entry, "build did not finish")
+		end
+
+		--hook errors stay here and don't stop the cooltip
+		local hook = function(methodName, callback)
+			hooksecurefunc(gameCooltip, methodName, function(...)
+				xpcall(callback, geterrorhandler(), ...)
+			end)
+		end
+
+		hook("ClearAllOptions", function()
+			wipe(optionSources)
+		end)
+
+		hook("SetOption", function(_, optionName)
+			optionName = gameCooltip.AliasList[optionName] or optionName
+			if (gameCooltip.OptionsList[optionName]) then
+				optionSources[optionName] = getCaller()
+			end
+		end)
+
+		hook("Preset", function(_, presetId)
+			lastPreset = debugValue(presetId)
+		end)
+
+		hook("Reset", function(_, bFromPreset)
+			if (not bFromPreset) then
+				defaultOptions = readOptions()
+			end
+		end)
+
+		hook("TextAndIcon", function(_, lineIndex, frame, menuButton, leftTextSettings, rightTextSettings, leftIconSettings, rightIconSettings)
+			if (not lineData[frame]) then
+				return
+			end
+
+			--lines are built in order, a first line while lines are still stored means the last build stopped with an error
+			if (lineIndex == 1) then
+				if (lineCount[frame] > 0) then
+					storeUnfinishedBuild(frame)
+				elseif (frame == frame1 and lineCount[frame2] > 0) then
+					storeUnfinishedBuild(frame2)
+				end
+				pendingInfo[frame] = readEntryInfo()
+			end
+
+			local measuredHeight = menuButton.measuredHeight
+			local measuredText
+			if (measuredHeight == nil) then
+				measuredText = "sizes were secret, used the default height"
+			elseif (measuredHeight < minLineHeight) then
+				measuredText = "measured height " .. debugValue(measuredHeight) .. "  !! UNDER " .. minLineHeight
+			else
+				measuredText = "measured height " .. debugValue(measuredHeight)
+			end
+
+			local _, fontSize, fontFlags = menuButton.leftText:GetFont()
+			lineData[frame][lineIndex] = {
+				bUsedDefaultHeight = measuredHeight == nil,
+				built = {
+					"left " .. read(menuButton.leftText, "GetText") .. "  right " .. read(menuButton.rightText, "GetText"),
+					measuredText,
+					"at build: leftText " .. read(menuButton.leftText, "GetStringWidth") .. " x " .. read(menuButton.leftText, "GetStringHeight") .. "  rightText " .. read(menuButton.rightText, "GetStringWidth") .. " x " .. read(menuButton.rightText, "GetStringHeight") .. "  leftIcon " .. readSize(menuButton.leftIcon) .. "  rightIcon " .. readSize(menuButton.rightIcon) .. "  font size " .. debugValue(fontSize) .. " " .. debugValue(fontFlags) .. "  frame line height so far " .. debugValue(frame.hHeight),
+					"settings: left " .. debugValue(leftTextSettings) .. "  right " .. debugValue(rightTextSettings) .. "  leftIcon " .. debugValue(leftIconSettings) .. "  rightIcon " .. debugValue(rightIconSettings),
+				},
+			}
+			lineCount[frame] = max(lineCount[frame], lineIndex)
+		end)
+
+		local onBuilt = function(builderName)
+			local entry = readEntryInfo()
+			entry.frames = {takeBuiltLines(frame1), takeBuiltLines(frame2)}
+			addEntry(entry, builderName)
+		end
+
+		hook("BuildTooltip", function()
+			onBuilt("tooltip")
+		end)
+
+		hook("BuildCooltip", function()
+			--without lines it opened a tooltip saying there is no options, that tooltip already has its entry
+			if (lineCount[frame1] > 0) then
+				onBuilt("menu")
+			end
+		end)
+
+		--hovering a line opens the sub menu without building the cooltip again, so this updates the latest entry
+		hook("ShowSub", function()
+			--still building the main frame, the build hook takes these lines
+			if (lineCount[frame1] > 0 or lineCount[frame2] == 0) then
+				return
+			end
+
+			local entry = history[#history]
+			if (entry) then
+				entry.frames[2] = takeBuiltLines(frame2)
+				scheduleUpdate()
+			end
+		end)
+
+		--the same reads the rounded border does when deciding to keep its old size
+		for _, frame in ipairs({frame1, frame2}) do
+			frame:HookScript("OnSizeChanged", function(self)
+				xpcall(function()
+					local width, height = self:GetWidth(), self:GetHeight()
+					local _, cornerTexture = next(self.BorderCornerTextures or {})
+					local cornerHeight = cornerTexture and cornerTexture:GetHeight()
+					lastResize[self] = "width " .. debugValue(width) .. " height " .. debugValue(height) .. " corner height " .. debugValue(cornerHeight)
+					if (issecretvalue(width) or issecretvalue(height) or issecretvalue(cornerHeight)) then
+						secretResizes[self] = secretResizes[self] + 1
+					end
+				end, geterrorhandler())
+			end)
+		end
+
+		local panelWidth, panelHeight = 640, 700
+		local panel = CreateFrame("frame", "DetailsFrameworkCooltipDebugPanel", UIParent, "BackdropTemplate")
+		panel:SetSize(panelWidth, panelHeight)
+		panel:SetPoint("left", UIParent, "left", 20, 0)
+		panel:SetFrameStrata("HIGH")
+		panel:SetClampedToScreen(true)
+		panel:SetBackdrop(defaultBackdrop)
+		panel:SetBackdropColor(0.05, 0.05, 0.05, 0.95)
+		panel:SetBackdropBorderColor(0.3, 0.3, 0.3, 1)
+		panel:EnableMouse(true)
+		panel:SetMovable(true)
+		panel:RegisterForDrag("LeftButton")
+		panel:SetScript("OnDragStart", panel.StartMoving)
+		panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
+
+		local closeButton = CreateFrame("button", nil, panel, "UIPanelCloseButton")
+		closeButton:SetPoint("topright", panel, "topright", 0, 0)
+
+		local title = panel:CreateFontString(nil, "overlay", "GameFontNormal")
+		title:SetPoint("topleft", panel, "topleft", 10, -8)
+		title:SetText("Cooltip Debug")
+
+		local statusLabel = panel:CreateFontString(nil, "overlay", "GameFontHighlightSmall")
+		statusLabel:SetPoint("left", title, "right", 12, 0)
+
+		local scrollFrame = CreateFrame("scrollframe", "DetailsFrameworkCooltipDebugPanelScroll", panel, "UIPanelScrollFrameTemplate")
+		scrollFrame:SetPoint("topleft", panel, "topleft", 8, -56)
+		scrollFrame:SetPoint("bottomright", panel, "bottomright", -30, 8)
+
+		local textBox = CreateFrame("editbox", nil, scrollFrame)
+		textBox:SetSize(panelWidth - 44, panelHeight - 70)
+		textBox:SetMultiLine(true)
+		textBox:SetAutoFocus(false)
+		textBox:SetFontObject("GameFontHighlightSmall")
+		textBox:SetJustifyH("left")
+		textBox:SetScript("OnEscapePressed", textBox.ClearFocus)
+		textBox:SetScript("OnEditFocusLost", function()
+			refreshPanel()
+		end)
+		--read only, what is typed is thrown away
+		textBox:SetScript("OnTextChanged", function(self, bUserInput)
+			if (bUserInput) then
+				self:SetText(currentText)
+			end
+		end)
+		scrollFrame:SetScrollChild(textBox)
+
+		refreshPanel = function()
+			if (not panel:IsShown()) then
+				return
+			end
+
+			--while selecting text to copy, the text and the label stay on the build being copied
+			if (textBox:HasFocus()) then
+				return
+			end
+
+			local index = viewIndex or #history
+			local entry = history[index]
+			currentText = entry and renderEntry(entry) or "open a cooltip or a menu"
+			textBox:SetText(currentText)
+			statusLabel:SetText(entry and ((viewIndex and "holding build #" or "following latest, build #") .. entry.id .. "  (" .. index .. " of " .. #history .. ")") or "waiting for the first cooltip")
+		end
+
+		local createButton = function(text, width, previousButton, onClick)
+			local button = CreateFrame("button", nil, panel, "UIPanelButtonTemplate")
+			button:SetSize(width, 20)
+			button:SetText(text)
+			button:SetScript("OnClick", function()
+				onClick()
+				refreshPanel()
+			end)
+			if (previousButton) then
+				button:SetPoint("left", previousButton, "right", 4, 0)
+			else
+				button:SetPoint("topleft", panel, "topleft", 8, -30)
+			end
+			return button
+		end
+
+		local olderButton = createButton("Older", 70, nil, function()
+			textBox:ClearFocus()
+			viewIndex = max((viewIndex or #history) - 1, 1)
+		end)
+
+		local newerButton = createButton("Newer", 70, olderButton, function()
+			textBox:ClearFocus()
+			if (viewIndex) then
+				viewIndex = min(viewIndex + 1, #history)
+			end
+		end)
+
+		local latestButton = createButton("Latest", 70, newerButton, function()
+			textBox:ClearFocus()
+			viewIndex = nil
+		end)
+
+		createButton("Select All", 90, latestButton, function()
+			textBox:ClearFocus()
+			refreshPanel()
+			textBox:SetFocus()
+			textBox:HighlightText()
+		end)
+
+		refreshPanel()
 	end
 
 	return gameCooltip

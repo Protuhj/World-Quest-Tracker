@@ -1,6 +1,8 @@
+-- SPDX-License-Identifier: LGPL-2.1-or-later
+-- Details Framework (DetailsFramework-1.0) -- see Libs/DF/LICENSE
 
+local dversion = 784
 
-local dversion = 588
 local major, minor = "DetailsFramework-1.0", dversion
 local DF, oldminor = LibStub:NewLibrary(major, minor)
 
@@ -14,6 +16,7 @@ _G["DetailsFramework"] = DF
 ---@cast DF detailsframework
 
 local detailsFramework = DF
+local Mixin = Mixin
 
 --store functions to call when the PLAYER_LOGIN event is triggered
 detailsFramework.OnLoginSchedules = {}
@@ -54,6 +57,9 @@ local SPELLBOOK_BANK_PET = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.P
 local IsPassiveSpell = IsPassiveSpell or C_Spell.IsSpellPassive
 local GetOverrideSpell = C_SpellBook and C_SpellBook.GetOverrideSpell or C_Spell.GetOverrideSpell or GetOverrideSpell
 local HasPetSpells = HasPetSpells or C_SpellBook.HasPetSpells
+local GetSpecialization = GetSpecialization or C_SpecializationInfo.GetSpecialization
+local GetSpecializationInfo = GetSpecializationInfo or C_SpecializationInfo.GetSpecializationInfo
+
 local spellBookPetEnum = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Pet or "pet"
 
 SMALL_NUMBER = 0.000001
@@ -66,6 +72,7 @@ DF.GamePatch = g --string "10.2.7"
 DF.BuildId = b --string "55000"
 DF.Toc = t --number 100000
 DF.Exp = floor(DF.Toc/10000)
+DF.typeF = "function"
 
 local buildInfo = DF.Toc
 
@@ -109,6 +116,17 @@ if (not PixelUtil) then
 	end
 end
 
+DF.FrameStrataLevels = {
+	"BACKGROUND",
+	"LOW",
+	"MEDIUM",
+	"HIGH",
+	"DIALOG",
+	"FULLSCREEN",
+	"FULLSCREEN_DIALOG",
+	"TOOLTIP",
+}
+
 ---return r, g, b, a for the default backdrop color used in addons
 ---@return number
 ---@return number
@@ -141,17 +159,22 @@ function DF.IsDragonflightOrBelow()
 	return buildInfo < 110000
 end
 
+function DF.IsWarWowOrBelow()
+	return buildInfo < 120000
+end
+
 ---return if the wow version the player is playing is a classic version of wow
 ---@return boolean
 function DF.IsTimewalkWoW()
-    if (buildInfo < 50000) then        return true    end
+    if (buildInfo < 60000 and not DF.IsForeverWow()) then        return true    end
 	return false
 end
 
 ---return if the wow version the player is playing is the vanilla version of wow
 ---@return boolean
 function DF.IsClassicWow()
-    if (buildInfo < 20000) then        return true    end
+    --if (buildInfo < 20000) then        return true    end
+	if (buildInfo < 20000 and not DF.IsForeverWow()) then        return true    end
 	return false
 end
 
@@ -229,11 +252,33 @@ function DF.IsTWWWow()
 	return DF.IsWarWow()
 end
 
+function DF.IsMidnightWow()
+	if (buildInfo < 130000 and buildInfo >= 120000) then		return true	end
+	return false
+end
+
+function DF.IsAddonApocalypseWow()
+	return buildInfo >= 120000 or DF.IsForeverWow()
+end
+
+function DF.IsForeverWow()
+	if (buildInfo < 20000 and buildInfo >= 16001) then   return true end
+	return false
+end
+
+function DF.IsMidnightWowAPI()
+	if (buildInfo < 130000 and buildInfo >= 120000) then return true end
+	if (buildInfo < 60000 and buildInfo >= 50504) then   return true end
+	if (buildInfo < 30000 and buildInfo >= 20506) then   return true end
+	if (buildInfo < 20000 and buildInfo >= 11509) then   return true end
+	return false
+end
+
 ---return true if the player is playing in the WotLK version of wow with the retail api
 ---@return boolean
 function DF.IsNonRetailWowWithRetailAPI()
     local _, _, _, buildInfo = GetBuildInfo()
-    if (buildInfo < 50000 and buildInfo >= 30401) or (buildInfo < 20000 and buildInfo >= 11404) then
+    if (buildInfo < 60000 and buildInfo >= 20000) or (buildInfo < 20000 and buildInfo >= 11404) then
         return true
     end
 	return false
@@ -243,6 +288,9 @@ DF.IsWotLKWowWithRetailAPI = DF.IsNonRetailWowWithRetailAPI -- this is still in 
 function DF.ExpansionHasAugEvoker()
 	return DF.IsDragonflightWow() or DF.IsWarWow()
 end
+
+
+local GetSpecializationRole = not DF.IsClassicWow() and not DF.IsTBCWow() and GetSpecializationRole or C_SpecializationInfo.GetSpecializationRole
 
 ---for classic wow, get the role using the texture from the talents frame
 local roleBySpecTextureName = {
@@ -318,7 +366,9 @@ function DF:GetRoleByClassicTalentTree()
 	local MIN_SPECS = 4
 
 	--put the spec with more talent point to the top
-	table.sort(pointsPerSpec, function(t1, t2) return t1[2] > t2[2] end)
+	table.sort(pointsPerSpec, function(t1, t2)
+		return t1[2] > t2[2]
+	end)
 
 	--get the spec with more points spent
 	local spec = pointsPerSpec[1]
@@ -376,44 +426,51 @@ end
 ---@param specId number?
 ---@return string
 function DF.UnitGroupRolesAssigned(unitId, bUseSupport, specId)
-	if (not DF.IsTimewalkWoW()) then --Was function exist check. TBC has function, returns NONE. -Flamanis 5/16/2022
-		local role = UnitGroupRolesAssigned(unitId)
+    local role
 
-		if (specId == 1473 and bUseSupport) then
-			return "SUPPORT"
-		end
+    if (specId == 1473 and bUseSupport) then
+        return "SUPPORT"
+    end
 
-		if (role == "NONE" and UnitIsUnit(unitId, "player")) then
-			local specializationIndex = GetSpecialization() or 0
-			local id, name, description, icon, role, primaryStat = GetSpecializationInfo(specializationIndex)
-			if (id == 1473 and bUseSupport) then
-				return "SUPPORT"
-			end
-			return id and role or "NONE"
-		end
+    if (UnitGroupRolesAssigned) then
+        role = UnitGroupRolesAssigned(unitId)
+    end
 
-		return role
-	else
-		--attempt to guess the role by the player spec
-		local classLoc, className = UnitClass(unitId)
-		if (className == "MAGE" or className == "ROGUE" or className == "HUNTER" or className == "WARLOCK") then
-			return "DAMAGER"
-		end
+    if (role == "NONE") then
+        if (GetSpecialization) then
+            if (UnitIsUnit(unitId, "player")) then
+                local specializationIndex = GetSpecialization() or 0
+                local id, name, description, icon, role, primaryStat = GetSpecializationInfo(specializationIndex)
+                if (id == 1473 and bUseSupport) then
+                    return "SUPPORT"
+                end
+                return id and role or "NONE"
+            end
+        else
+            --attempt to guess the role by the player spec
+            local classLoc, className = UnitClass(unitId)
+            if (className == "MAGE" or className == "ROGUE" or className == "HUNTER" or className == "WARLOCK") then
+                return "DAMAGER"
+            end
 
-		if (Details) then
-			--attempt to get the role from Details! Damage Meter
-			local guid = UnitGUID(unitId)
-			if (guid) then
-				local role = Details.cached_roles[guid]
-				if (role) then
-					return role
-				end
-			end
-		end
+            if (Details) then
+                --attempt to get the role from Details! Damage Meter
+                local guid = UnitGUID(unitId)
+                if (guid) then
+                    role = Details.cached_roles[guid]
+                    if (role) then
+                        return role
+                    end
+                end
+            end
 
-		local role = DF:GetRoleByClassicTalentTree()
-		return role
-	end
+            if (UnitIsUnit(unitId, "player")) then
+                role = DF:GetRoleByClassicTalentTree()
+            end
+        end
+    end
+
+    return role
 end
 
 ---return the specializationid of the player it self
@@ -575,7 +632,6 @@ local embedFunctions = {
 	"ColorPick",
 	"IconPick",
 	"CreateSimplePanel",
-	"CreateChartPanel",
 	"CreateImage",
 	"CreateScrollBar",
 	"CreateSwitch",
@@ -657,6 +713,7 @@ end
 ------------------------------------------------------------------------------------------------------------
 --table
 
+---@diagnostic disable-next-line: missing-fields
 DF.table = {}
 
 ---find a value inside a table and return the index
@@ -739,6 +796,9 @@ function DF:GetParentNamePath(object)
 		end
 
 		if (parentName) then
+			if (type(parentName) == "table") then
+				parentName = tostring(parentName)
+			end
 			path = parentName .. "." .. path
 		else
 			local result = path:gsub("%.$", "")
@@ -758,15 +818,24 @@ end
 ---@param subOffset number?
 ---@return any
 function DF.table.getfrompath(t, path, subOffset)
+	--Lookup uses explicit `== nil` checks rather than truthiness so that a leaf value of
+	--`false` is returned verbatim instead of being treated as "missing key" and coerced to nil.
+	--The previous `t[key] or t[tonumber(key)]` form discarded legitimate false values, which
+	--corrupted callers that snapshot a value here and replay it later (e.g. editor.lua's
+	--undo/redo snapshot capture for toggles — replaying nil through setfrompath deletes the
+	--key, making the option disappear from the menu on the next rebuild).
 	if (path:match("%.") or path:match("%[")) then
 		local value
 		local offset = 0
 
 		for key in path:gmatch("[%w_]+") do
-			value = t[key] or t[tonumber(key)]
+			value = t[key]
+			if (value == nil) then
+				value = t[tonumber(key)]
+			end
 
-			--check if the value is nil, if it is, the key does not exists in the table
-			if (not value) then
+			--check if the value is nil, if it is, the key does not exist in the table
+			if (value == nil) then
 				return
 			end
 
@@ -781,7 +850,11 @@ function DF.table.getfrompath(t, path, subOffset)
 
 		return value
 	else
-		return t[path] or t[tonumber(path)]
+		local value = t[path]
+		if (value == nil) then
+			value = t[tonumber(path)]
+		end
+		return value
 	end
 end
 
@@ -795,7 +868,8 @@ function DF.table.setfrompath(t, path, value)
 		local lastTable
 		local lastKey
 
-		for key in path:gmatch("[%w_]+") do
+		--for key in path:gmatch("[%w_]+") do
+		for key in path:gmatch("[^%.%[%]]+") do
 			lastTable = t
 			lastKey = key
 
@@ -804,7 +878,12 @@ function DF.table.setfrompath(t, path, value)
 		end
 
 		if (lastTable and lastKey) then
-			lastTable[lastKey] = value
+			local numericKey = tonumber(lastKey)
+			if (numericKey) then
+				lastTable[numericKey] = value
+			else
+				lastTable[lastKey] = value
+			end
 			return true
 		end
 	else
@@ -844,6 +923,28 @@ function DF.table.addunique(t, index, value)
 	end
 
 	table.insert(t, index, value)
+	return true
+end
+
+---return if both tables has the same values in the same order
+---@param t1 table
+---@param t2 table
+---@return boolean
+function DF.table.isequal(t1, t2)
+	if (t1 == t2) then
+		return true
+	end
+
+	if (#t1 ~= #t2) then
+		return false
+	end
+
+	for i = 1, #t1 do
+		if (t1[i] ~= t2[i]) then
+			return false
+		end
+	end
+
 	return true
 end
 
@@ -887,7 +988,7 @@ function DF.table.duplicate(t1, t2)
 	for key, value in pairs(t2) do
 		if (key ~= "__index" and key ~= "__newindex") then
 			--preserve a UIObject passing it to the new table with copying it
-			if (type(value) == "table" and table.GetObjectType and table:GetObjectType()) then
+			if (type(value) == "table" and value.GetObjectType and value:GetObjectType()) then
 				t1[key] = value
 
 			elseif (type(value) == "table") then
@@ -1054,9 +1155,15 @@ local function tableToString(t, resultString, deep, seenTables)
             resultString = resultString .. space .. "|cFFa9ffa9},|r\n"
 
 		elseif (valueType == "string") then
+			if issecretvalue(value) then
+				value = "#secret-string#"
+			end
 			resultString = resultString .. space .. "[\"" .. key .. "\"] = \"|cFFfff1c1" .. value .. "|r\",\n"
 
 		elseif (valueType == "number") then
+			if issecretvalue(value) then
+				value = "#secret-number#"
+			end
 			if (type(key) == "number") then
 				resultString = resultString .. space .. "[" .. key .. "] = |cFFffc1f4" .. value .. "|r,\n"
 			else
@@ -1067,7 +1174,12 @@ local function tableToString(t, resultString, deep, seenTables)
 			resultString = resultString .. space .. "[\"" .. key .. "\"] = |cFFC586C0function|r,\n"
 
 		elseif (valueType == "boolean") then
-			resultString = resultString .. space .. "[\"" .. key .. "\"] = |cFF99d0ff" .. (value and "true" or "false") .. "|r,\n"
+			if issecretvalue(value) then
+				value = "#secret-boolean#"
+				resultString = resultString .. space .. "[\"" .. key .. "\"] = |cFF99d0ff" .. value .. "|r,\n"
+			else
+				resultString = resultString .. space .. "[\"" .. key .. "\"] = |cFF99d0ff" .. (value and "true" or "false") .. "|r,\n"
+			end
 		end
     end
 
@@ -1111,7 +1223,56 @@ function DF:SplitTextInLines(text)
 	return lines
 end
 
+---@diagnostic disable-next-line: missing-fields
+DF.string = {}
+
 DF.strings = {}
+
+---@class df_strings
+---@field Acronym fun(phrase:string):string return the first upper case letter of each word of a string
+---@field GetSortValueFromString fun(value:string):number return a number based on the first two letters of the string, useful to sort strings
+---@field FormatDateByLocale fun(timestamp:number, ignoreYear:boolean?):string given a timestamp return a formatted date string
+
+function DF.string.Acronym(phrase)
+	local acronym = phrase:gsub("%-", ""):gsub("(%a)[^%s]*%s*", function(word)
+		--only use the first letter if it's uppercase
+		if (word:match("%u")) then
+			return word:upper()
+		else
+			return ""
+		end
+	end)
+	return acronym
+end
+
+---@param value string
+function DF.string.GetSortValueFromString(value)
+	value = value:upper()
+	local byte1 = math.abs(string.byte(value, 2) - 91) / 1000000
+	return byte1 + math.abs(string.byte(value, 1) - 91) / 10000
+end
+
+function DF.string.FormatDateByLocale(timestamp, ignoreYear)
+	local locale = GetLocale()
+	local dataTable = date("*t", timestamp)
+	local monthAbbreviated = date("%b", timestamp)
+
+	if (locale == "enUS") then
+		--monthAbbreviated day, year (Mar 19, 2024)
+		if (ignoreYear) then
+			return string.format("%s %d", monthAbbreviated, dataTable.day)
+		else
+			return string.format("%s %d, %d", monthAbbreviated, dataTable.day, dataTable.year)
+		end
+	else
+		--day, monthAbbreviated, year (5 Mar 2024)
+		if (ignoreYear) then
+			return string.format("%d %s", dataTable.day, monthAbbreviated)
+		else
+			return string.format("%d %s %d", dataTable.day, monthAbbreviated, dataTable.year)
+		end
+	end
+end
 
 ---receive an array and output a string with the values separated by commas
 ---if bDoCompression is true, the string will be compressed using LibDeflate
@@ -1272,6 +1433,19 @@ function DF:IntegerToTimer(value) --~formattime
 	return "" .. math.floor(value/60) .. ":" .. string.format("%02.f", value%60)
 end
 
+--this function transform a number into a string showing the time format for cooldowns
+---@param self table
+---@param value number
+---@return string
+function DF:IntegerToCooldownTime(value) --~formattime
+	if (value >= 3600) then
+		return floor(value/3600) .. "h"
+	elseif (value > 60) then
+		return floor(value/60) .. "m"
+	end
+	return floor(value) .. "s"
+end
+
 ---remove the realm name from a name
 ---@param self table
 ---@param name string
@@ -1309,6 +1483,23 @@ function DF:RemoveRealName(name)
 	return name:gsub(("%-.*"), "")
 end
 
+---set the font face, size and flags of a font
+---@param fontString fontstring
+---@param fontface string?
+---@param size number?
+---@param flags string?
+function DF:SetFont(fontString, fontface, size, flags)
+	if fontface then
+		DF:SetFontFace(fontString, fontface)
+	end
+	if size then
+		DF:SetFontSize(fontString, size)
+	end
+	if flags then
+		DF:SetFontOutline(fontString, flags)
+	end
+end
+
 ---get the UIObject of type 'FontString' named fontString and set the font size to the maximum value of the arguments
 ---@param self table
 ---@param fontString fontstring
@@ -1333,8 +1524,12 @@ function DF:SetFontFace(fontString, fontface)
 		fontface = font
 	end
 
-	local _, size, flags = fontString:GetFont()
-	return fontString:SetFont(fontface, size, flags)
+	if _G[fontface] then
+		fontface = _G[fontface]:GetFont()
+	end
+
+	local origFont, size, flags = fontString:GetFont()
+	local ok = pcall(fontString.SetFont, fontString, fontface, size, flags) -- silently fail this one
 end
 
 local dummyFontString = UIParent:CreateFontString(nil, "background", "GameFontNormal")
@@ -1369,6 +1564,32 @@ end
 function DF:SetFontColor(fontString, r, g, b, a)
 	r, g, b, a = DF:ParseColors(r, g, b, a)
 	fontString:SetTextColor(r, g, b, a)
+end
+
+---gray out the option name BuildMenu shows beside a widget (widget.hasLabel) while the widget is disabled, and put
+---its own color back once it is enabled. the color is taken the first time it is grayed, so disabling an already
+---disabled widget keeps the right color to return to. a widget without a name beside it is left alone
+---@param self table
+---@param widget table a framework widget: slider, switch, dropdown or button
+---@param bIsEnabled boolean
+function DF:SetOptionLabelEnabled(widget, bIsEnabled)
+	local label = widget.hasLabel
+	if (not label) then
+		return
+	end
+
+	if (bIsEnabled) then
+		local originalColor = label.__disabled_original_color
+		if (originalColor) then
+			label:SetTextColor(originalColor[1], originalColor[2], originalColor[3], originalColor[4])
+			label.__disabled_original_color = nil
+		end
+	else
+		if (not label.__disabled_original_color) then
+			label.__disabled_original_color = {label:GetTextColor()}
+		end
+		label:SetTextColor(0.5, 0.5, 0.5)
+	end
 end
 
 ---get the FontString passed and set the font shadow color and offset
@@ -1407,6 +1628,22 @@ function DF:SetFontRotation(fontString, degrees) --deprecated, use fontString:Se
 		fontString.__rotationAnimation:Play()
 		fontString.__rotationAnimation:Pause()
 	end
+end
+
+function DF:RemoveColorCodes(text)
+    --remove color code: |cFFFFFFFF
+    text = string.gsub(text, "%|c%w+", "")
+    --remove the end code: |r
+    text = string.gsub(text, "%|r", "")
+    return text
+end
+
+--function to remove |T...|t style codes from text
+--removes portions starting with |T and ending with |t, including both delimiters
+function DF:RemoveTextureCodes(text)
+	--remove |T...|t style codes
+	text = string.gsub(text, "%|T.-%|t", "")
+	return text
 end
 
 ---receives a string and a color and return the string wrapped with the color using |c and |r scape codes
@@ -1517,7 +1754,7 @@ function DF:AddClassIconToText(text, playerName, englishClassName, useSpec, icon
 		end
 	end
 
-	if (spec) then --if spec is valid, the user has Details! installed
+	if (spec and Details.class_specs_coords[spec]) then --if spec is valid, the user has Details! installed
 		local specString = ""
 		local L, R, T, B = unpack(Details.class_specs_coords[spec])
 		if (L) then
@@ -1526,7 +1763,7 @@ function DF:AddClassIconToText(text, playerName, englishClassName, useSpec, icon
 		end
 	end
 
-	if (englishClassName) then
+	if (englishClassName and Details and Details.class_coords and Details.class_coords[englishClassName]) then
 		local classString = ""
 		--Details.class_coords uses english class names as keys and the values are tables containing texture coordinates
 		local L, R, T, B = unpack(Details.class_coords[englishClassName])
@@ -1592,12 +1829,12 @@ function DF:CreateTextureInfo(texture, textureWidth, textureHeight, left, right,
 	return textureInfo
 end
 
----add a texture to the start or end of a string
+---add a texture to the start or end of a string using scape sequence
 ---@param text string
 ---@param textureInfo table
 ---@param bAddSpace any
 ---@param bAddAfterText any
----@return string
+---@return string, string
 function DF:AddTextureToText(text, textureInfo, bAddSpace, bAddAfterText)
 	local texture = textureInfo.texture
 	local textureWidth = textureInfo.width
@@ -1610,16 +1847,21 @@ function DF:AddTextureToText(text, textureInfo, bAddSpace, bAddAfterText)
 	top = top or 0
 	bottom = bottom or 1
 
+	local textureString = "|T" .. texture .. ":" .. textureHeight .. ":" .. textureWidth .. ":0:0:" .. imageWidth .. ":" .. imageHeight .. ":" .. (left * imageWidth) .. ":" .. (right * imageWidth) .. ":" .. (top * imageHeight) .. ":" .. (bottom * imageHeight) .. "|t"
+
 	if (bAddAfterText) then
-		local newString = text .. (bAddSpace and " " or "") .. "|T" .. texture .. ":" .. textureWidth .. ":" .. textureHeight .. ":0:0:" .. imageWidth .. ":" .. imageHeight .. ":" .. (left * imageWidth) .. ":" .. (right * imageWidth) .. ":" .. (top * imageHeight) .. ":" .. (bottom * imageHeight) .. "|t"
-		return newString
+		textureString = (bAddSpace and " " or "") .. textureString
+		local newString = text .. textureString
+		return newString, textureString
 	else
-		local newString = "|T" .. texture .. ":" .. textureWidth .. ":" .. textureHeight .. ":0:0:" .. imageWidth .. ":" .. imageHeight .. ":" .. (left * imageWidth) .. ":" .. (right * imageWidth) .. ":" .. (top * imageHeight) .. ":" .. (bottom * imageHeight) .. "|t" .. (bAddSpace and " " or "") .. text
-		return newString
+		textureString = textureString .. (bAddSpace and " " or "")
+		local newString = textureString .. text
+		return newString, textureString
 	end
 end
 
 ---return the size of a fontstring
+---usage: local fontsize = DF:GetFontSize(myFontString)
 ---@param fontString table
 ---@return number
 function DF:GetFontSize(fontString)
@@ -1628,6 +1870,7 @@ function DF:GetFontSize(fontString)
 end
 
 ---return the font of a fontstring
+---usage: local fontface = DF:GetFontFace(myFontString), fontface can also be called fontFile.
 ---@param fontString table
 ---@return string
 function DF:GetFontFace(fontString)
@@ -1636,16 +1879,27 @@ function DF:GetFontFace(fontString)
 end
 
 local ValidOutlines = {
-	["NONE"] = true,
+	[""] = true,
+	["SLUG"] = true,
+	["OUTLINE, SLUG"] = true, -- compatibility for existing slug values
+	["SLUG,OUTLINE"] = true, -- order does not matter here
+	["OUTLINE,SLUG"] = true,
 	["MONOCHROME"] = true,
 	["OUTLINE"] = true,
 	["THICKOUTLINE"] = true,
 	["OUTLINEMONOCHROME"] = true,
 	["THICKOUTLINEMONOCHROME"] = true,
+	["MONOCHROME, OUTLINE"] = true, -- backwards compatibility
+	["MONOCHROME, THICKOUTLINE"] = true
 }
 
+--outline flags are used with the function SetFont on fontstrings, signiture: fontString:SetFont(fontFile, size, outlineFlags) -> outlineFlags are usually just called 'flags', 'size' can also be found named as 'height'.
+--in the first index of the sub table there is the value to be used on SetFont, in the second index there is a user friendly name
 DF.FontOutlineFlags = {
 	{"", "None"},
+	{"NONE", "None"}, -- backwards compatibility
+	{"SLUG", "Slug"},
+	{"SLUG,OUTLINE", "Outline Slug"},
 	{"MONOCHROME", "Monochrome"},
 	{"OUTLINE", "Outline"},
 	{"THICKOUTLINE", "Thick Outline"},
@@ -1654,6 +1908,7 @@ DF.FontOutlineFlags = {
 }
 
 ---set the outline of a fontstring, outline is a black border around the text, can be "NONE", "MONOCHROME", "OUTLINE" or "THICKOUTLINE"
+---usage: DF:SetFontOutline(fontString, "OUTLINE")
 ---@param fontString table
 ---@param outline outline
 function DF:SetFontOutline(fontString, outline)
@@ -1680,12 +1935,17 @@ function DF:SetFontOutline(fontString, outline)
         end
     end
 
-    outline = (not outline or outline == "NONE") and "" or outline
+	outline = (not outline or outline == "NONE") and "" or outline
+
+	if not ValidOutlines[outline] then
+		outline = ""
+	end
 
     fontString:SetFont(font, fontSize, outline)
 end
 
 ---remove spaces from the start and end of the string
+---usage: DF:Trim("   Hello World   ") --> "Hello World"
 ---@param string string
 ---@return string
 function DF:Trim(string)
@@ -1697,6 +1957,7 @@ function DF:trim(string)
 end
 
 ---truncate removing at a maximum of 10 character from the string
+---usage: local fontString:SetText("Hello WorldState Timer Start At") -> DF:TruncateTextSafe(fontString, 100) -> "Hello WorldState Time" -> the result is still above the maxWidth after removing 10 characters, the loop stops
 ---@param fontString table
 ---@param maxWidth number
 function DF:TruncateTextSafe(fontString, maxWidth)
@@ -1721,6 +1982,7 @@ function DF:TruncateTextSafe(fontString, maxWidth)
 end
 
 ---truncate removing characters from the string until the maxWidth is reach
+---usage: local fontString:SetText("Hello WorldState Timer Start At") -> DF:TruncateText(fontString, 100) -> "Hello WorldStat" -> the result is exactly the maxWidth or below
 ---@param fontString table
 ---@param maxWidth number
 function DF:TruncateText(fontString, maxWidth)
@@ -1822,6 +2084,7 @@ function DF:CleanTruncateUTF8String(text)
 end
 
 ---truncate the amount of numbers used to show the fraction part of a number
+---usage: DF:TruncateNumber(3.14159265, 2) -> 3.14
 ---@param number number
 ---@param fractionDigits number
 ---@return number
@@ -1835,12 +2098,17 @@ function DF:TruncateNumber(number, fractionDigits)
 	if (number >= 0) then
 		truncatedNumber = floor(number * mult + 0.5) / mult
 	else
-		truncatedNumber = ceil(number * mult + 0.5) / mult
+		--for negative numbers, subtract 0.5 before ceiling so that .5 rounds away from zero
+		truncatedNumber = ceil(number * mult - 0.5) / mult
 	end
 
 	return truncatedNumber
 end
 
+---return the x and y position of the mouse (cursor) position scaled by the UIParent scale
+---@param self table
+---@return number xScaled
+---@return number yScaled
 function DF:GetCursorPosition()
 	local x, y = GetCursorPosition()
 	local scale = UIParent:GetEffectiveScale()
@@ -1992,123 +2260,123 @@ function DF:GetAllTalents()
 	return allTalents
 end
 
----return a table where keys are spellIds (number) and the value is true
----@return table<number, boolean>
-function DF:GetAvailableSpells()
-    local completeListOfSpells = {}
+	---return a table where keys are spellIds (number) and the value is true
+	---@return table<number, boolean>
+	function DF:GetAvailableSpells()
+		local completeListOfSpells = {}
 
-    --this line might not be compatible with classic
-    local specId, specName, _, specIconTexture = GetSpecializationInfo(GetSpecialization())
-    --local classNameLoc, className, classId = UnitClass("player") --not in use
-    local locPlayerRace, playerRace, playerRaceId = UnitRace("player")
+		--this line might not be compatible with classic
+		local specId, specName, _, specIconTexture = GetSpecializationInfo(GetSpecialization())
+		--local classNameLoc, className, classId = UnitClass("player") --not in use
+		local locPlayerRace, playerRace, playerRaceId = UnitRace("player")
 
-    --get racials from the general tab
-	local generalTabIndex = 1
-    local tabName, tabTexture, offset, numSpells, isGuild, offspecId = GetSpellTabInfo(generalTabIndex)
-    offset = offset + 1
-    local tabEnd = offset + numSpells
-    for entryOffset = offset, tabEnd - 1 do
-        local spellType, spellId = GetSpellBookItemInfo(entryOffset, SPELLBOOK_BANK_PLAYER)
-        local spellData = LIB_OPEN_RAID_COOLDOWNS_INFO[spellId]
-        if (spellData) then
-            local raceId = spellData.raceid
-            if (raceId) then
-                if (type(raceId) == "table") then
-                    if (raceId[playerRaceId]) then
-                        spellId = GetOverrideSpell(spellId)
-                        local spellName = GetSpellInfo(spellId)
-                        local bIsPassive = IsPassiveSpell(spellId, SPELLBOOK_BANK_PLAYER)
-                        if (spellName and not bIsPassive) then
-                            completeListOfSpells[spellId] = true
-                        end
-                    end
+		--get racials from the general tab
+		local generalTabIndex = 1
+		local tabName, tabTexture, offset, numSpells, isGuild, offspecId = GetSpellTabInfo(generalTabIndex)
+		offset = offset + 1
+		local tabEnd = offset + numSpells
+		for entryOffset = offset, tabEnd - 1 do
+			local spellType, spellId = GetSpellBookItemInfo(entryOffset, SPELLBOOK_BANK_PLAYER)
+			local spellData = LIB_OPEN_RAID_COOLDOWNS_INFO[spellId]
+			if (spellData) then
+				local raceId = spellData.raceid
+				if (raceId) then
+					if (type(raceId) == "table") then
+						if (raceId[playerRaceId]) then
+							spellId = GetOverrideSpell(spellId)
+							local spellName = GetSpellInfo(spellId)
+							local bIsPassive = IsPassiveSpell(spellId, SPELLBOOK_BANK_PLAYER)
+							if (spellName and not bIsPassive) then
+								completeListOfSpells[spellId] = true
+							end
+						end
 
-                elseif (type(raceId) == "number") then
-                    if (raceId == playerRaceId) then
-                        spellId = GetOverrideSpell(spellId)
-                        local spellName = GetSpellInfo(spellId)
-                        local bIsPassive = IsPassiveSpell(spellId, SPELLBOOK_BANK_PLAYER)
-                        if (spellName and not bIsPassive) then
-                            completeListOfSpells[spellId] = true
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-	local spellBookPlayerEnum = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "player"
-
-	--get spells from the Spec spellbook
-	for i = 1, GetNumSpellTabs() do --called "lines" in new v11 api
-        local tabName, tabTexture, offset, numSpells, isGuild, offSpecId, shouldHide, specID = GetSpellTabInfo(i)
-		if (tabTexture == specIconTexture) then
-			offset = offset + 1
-			local tabEnd = offset + numSpells
-			--local bIsOffSpec = offSpecId ~= 0
-			for entryOffset = offset, tabEnd - 1 do
-				local spellType, spellId = GetSpellBookItemInfo(entryOffset, spellBookPlayerEnum)
-				if (spellId) then
-					if (spellType == "SPELL" or spellType == 1) then
-						spellId = GetOverrideSpell(spellId)
-						local spellName = GetSpellInfo(spellId)
-						local bIsPassive = IsPassiveSpell(entryOffset, spellBookPlayerEnum)
-						if (spellName and not bIsPassive) then
-							completeListOfSpells[spellId] = true --bIsOffSpec == false
+					elseif (type(raceId) == "number") then
+						if (raceId == playerRaceId) then
+							spellId = GetOverrideSpell(spellId)
+							local spellName = GetSpellInfo(spellId)
+							local bIsPassive = IsPassiveSpell(spellId, SPELLBOOK_BANK_PLAYER)
+							if (spellName and not bIsPassive) then
+								completeListOfSpells[spellId] = true
+							end
 						end
 					end
 				end
 			end
 		end
-    end
 
-	local CONST_SPELLBOOK_CLASSSPELLS_TABID = 2
-	local CONST_SPELLBOOK_GENERAL_TABID = 1
+		local spellBookPlayerEnum = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or "player"
 
-    --get class shared spells from the spell book
-	--[=
-    local tabName, tabTexture, offset, numSpells, isGuild, offSpecId = GetSpellTabInfo(CONST_SPELLBOOK_CLASSSPELLS_TABID)
-    offset = offset + 1
-    local tabEnd = offset + numSpells
-	--local bIsOffSpec = offSpecId ~= 0
-    for entryOffset = offset, tabEnd - 1 do
-        local spellType, spellId = GetSpellBookItemInfo(entryOffset, spellBookPlayerEnum)
-        if (spellId) then
-            if (spellType == "SPELL" or spellType == 1) then
-                spellId = GetOverrideSpell(spellId)
-                local spellName = GetSpellInfo(spellId)
-                local bIsPassive = IsPassiveSpell(spellId, spellBookPlayerEnum)
+		--get spells from the Spec spellbook
+		for i = 1, GetNumSpellTabs() do --called "lines" in new v11 api
+			local tabName, tabTexture, offset, numSpells, isGuild, offSpecId, shouldHide, specID = GetSpellTabInfo(i)
+			if (tabTexture == specIconTexture) then
+				offset = offset + 1
+				local tabEnd = offset + numSpells
+				--local bIsOffSpec = offSpecId ~= 0
+				for entryOffset = offset, tabEnd - 1 do
+					local spellType, spellId = GetSpellBookItemInfo(entryOffset, spellBookPlayerEnum)
+					if (spellId) then
+						if (spellType == "SPELL" or spellType == 1) then
+							spellId = GetOverrideSpell(spellId)
+							local spellName = GetSpellInfo(spellId)
+							local bIsPassive = IsPassiveSpell(entryOffset, spellBookPlayerEnum)
+							if (spellName and not bIsPassive) then
+								completeListOfSpells[spellId] = true --bIsOffSpec == false
+							end
+						end
+					end
+				end
+			end
+		end
 
-				if (spellName and not bIsPassive) then
-                    completeListOfSpells[spellId] = true --bIsOffSpec == false
-                end
-            end
-        end
-    end
-	--]=]
+		local CONST_SPELLBOOK_CLASSSPELLS_TABID = 2
+		local CONST_SPELLBOOK_GENERAL_TABID = 1
 
-    local getNumPetSpells = function()
-        --'HasPetSpells' contradicts the name and return the amount of pet spells available instead of a boolean
-        return HasPetSpells()
-    end
+		--get class shared spells from the spell book
+		--[=
+		local tabName, tabTexture, offset, numSpells, isGuild, offSpecId = GetSpellTabInfo(CONST_SPELLBOOK_CLASSSPELLS_TABID)
+		offset = offset + 1
+		local tabEnd = offset + numSpells
+		--local bIsOffSpec = offSpecId ~= 0
+		for entryOffset = offset, tabEnd - 1 do
+			local spellType, spellId = GetSpellBookItemInfo(entryOffset, spellBookPlayerEnum)
+			if (spellId) then
+				if (spellType == "SPELL" or spellType == 1) then
+					spellId = GetOverrideSpell(spellId)
+					local spellName = GetSpellInfo(spellId)
+					local bIsPassive = IsPassiveSpell(spellId, spellBookPlayerEnum)
 
-    --get pet spells from the pet spellbook
-    local numPetSpells = getNumPetSpells()
-    if (numPetSpells) then
-        for i = 1, numPetSpells do
-            local spellName, _, unmaskedSpellId = GetSpellBookItemName(i, spellBookPetEnum)
-            if (unmaskedSpellId) then
-                unmaskedSpellId = GetOverrideSpell(unmaskedSpellId)
-                local bIsPassive = IsPassiveSpell(i, spellBookPetEnum)
-                if (spellName and not bIsPassive) then
-                    completeListOfSpells[unmaskedSpellId] = true
-                end
-            end
-        end
-    end
+					if (spellName and not bIsPassive) then
+						completeListOfSpells[spellId] = true --bIsOffSpec == false
+					end
+				end
+			end
+		end
+		--]=]
 
-    return completeListOfSpells
-end
+		local getNumPetSpells = function()
+			--'HasPetSpells' contradicts the name and return the amount of pet spells available instead of a boolean
+			return HasPetSpells()
+		end
+
+		--get pet spells from the pet spellbook
+		local numPetSpells = getNumPetSpells()
+		if (numPetSpells) then
+			for i = 1, numPetSpells do
+				local spellName, _, unmaskedSpellId = GetSpellBookItemName(i, spellBookPetEnum)
+				if (unmaskedSpellId) then
+					unmaskedSpellId = GetOverrideSpell(unmaskedSpellId)
+					local bIsPassive = IsPassiveSpell(i, spellBookPetEnum)
+					if (spellName and not bIsPassive) then
+						completeListOfSpells[unmaskedSpellId] = true
+					end
+				end
+			end
+		end
+
+		return completeListOfSpells
+	end
 
 
 ------------------------------------------------------------------------------------------------------------------------
@@ -2259,7 +2527,7 @@ end
 ---@field x number
 ---@field y number
 
-
+---@type string[]
 DF.AnchorPoints = {
 	"Top Left",
 	"Left",
@@ -2280,6 +2548,7 @@ DF.AnchorPoints = {
 	"Inside Top Right", --17
 }
 
+---@type string[]
 DF.AnchorPointsByIndex = {
 	"topleft", --1
 	"left", --2
@@ -2292,6 +2561,7 @@ DF.AnchorPointsByIndex = {
 	"center", --9
 }
 
+---@type table<number, number>
 DF.AnchorPointsToInside = {
 	[9] = 9,
 	[8] = 12,
@@ -2304,6 +2574,7 @@ DF.AnchorPointsToInside = {
 	[1] = 14,
 }
 
+---@type table<number, number>
 DF.InsidePointsToAnchor = {
 	[9] = 9,
 	[12] = 8,
@@ -2722,7 +2993,7 @@ end
 
 		--
 		TutorialAlertFrame.label = type(maintext) == "string" and maintext or type(desctext) == "string" and desctext or ""
-		MicroButtonAlert_SetText (TutorialAlertFrame, alert.label)
+		MicroButtonAlert_SetText (TutorialAlertFrame, TutorialAlertFrame.label)
 		--
 
 		TutorialAlertFrame.clickfunc = clickfunc
@@ -2987,6 +3258,11 @@ function detailsFramework:SetTemplate(frame, template)
 		end
 	end
 
+	if (template.backdrop and not frame.SetBackdrop and frame:GetObjectType() ~= "Texture") then
+		--mixin the backdrop function from blizzard interface code into the frame
+		Mixin(frame, BackdropTemplateMixin)
+	end
+
 	if (frame.SetBackdrop) then
 		if (template.backdrop) then
 			frame:SetBackdrop(template.backdrop)
@@ -3178,6 +3454,22 @@ DF.switch_templates["OPTIONS_CIRCLECHECKBOX_TEMPLATE"] = {
 	},
 }
 
+--toggle switch: square dark gray track with a square knob, knob sits left and light gray when off, right and yellow when on
+DF.switch_templates["OPTIONS_TOGGLE_TEMPLATE"] = {
+	backdrop = {edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1, bgFile = [[Interface\Buttons\WHITE8X8]], tileSize = 8, tile = true},
+	backdropcolor = {.16, .16, .16, 1},
+	backdropbordercolor = {0, 0, 0, 1},
+	width = 36,
+	height = 18,
+	enabled_backdropcolor = {.16, .16, .16, 1},
+	disabled_backdropcolor = {.16, .16, .16, 1},
+	onenterbordercolor = {.5, .5, .5, 1},
+	is_toggle = true, --will call SetAsToggle()
+	toggle_knob_padding = 3,
+	toggle_knob_color_off = {.7, .7, .7, 1},
+	toggle_knob_color_on = {1, .82, 0, 1},
+}
+
 DF.switch_templates["OPTIONS_CHECKBOX_BRIGHT_TEMPLATE"] = {
 	backdrop = {edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1, bgFile = [[Interface\Tooltips\UI-Tooltip-Background]], tileSize = 64, tile = true},
 	backdropcolor = {1, 1, 1, .5},
@@ -3273,6 +3565,105 @@ DF.slider_templates["MODERN_SLIDER_TEMPLATE"] = {
 	amount_color = "white",
 	amount_size = 12,
 	amount_outline = "outline",
+}
+
+--thin rounded track, the part left of the round thumb is filled with blue, the value shows above the thumb while hovering
+DF.slider_templates["OPTIONS_SLIDER_TRACK_TEMPLATE"] = {
+	is_track = true, --will call SetAsTrack()
+	track_height = 4,
+	track_color = {.29, .29, .31, 1},
+	track_fill_color = {.39, .73, .96, 1},
+	thumbtexture = [[Interface\CHARACTERFRAME\TempPortraitAlphaMaskSmall]],
+	thumbwidth = 14,
+	thumbheight = 14,
+	thumbcolor = {.39, .73, .96, 1},
+	amount_color = "white",
+	amount_size = 10,
+	amount_outline = "outline",
+}
+
+--same track as above, the thumb is a thin vertical blue rectangle instead of a circle
+DF.slider_templates["OPTIONS_SLIDER_TRACK_BAR_TEMPLATE"] = {
+	is_track = true, --will call SetAsTrack()
+	track_height = 4,
+	track_color = {.29, .29, .31, 1},
+	track_fill_color = {.39, .73, .96, 1},
+	thumbtexture = [[Interface\Buttons\WHITE8X8]],
+	thumbwidth = 6,
+	thumbheight = 16,
+	thumbcolor = {.39, .73, .96, 1},
+	amount_color = "white",
+	amount_size = 10,
+	amount_outline = "outline",
+}
+
+--the templates of the details! options designer: toggle, slider, dropdown and color picker share one gray fill, a
+--36x18 size and a pale blue for the toggle knob and the slider thumb
+
+--the background of every designer template; change it here to change it on all four
+local designerBackgroundColor = {.19, .19, .21, 1}
+--the dropdown's background while hovered, a step lighter than the background
+local designerBackgroundHoverColor = {designerBackgroundColor[1] + .06, designerBackgroundColor[2] + .06, designerBackgroundColor[3] + .06, designerBackgroundColor[4]}
+
+DF.switch_templates["DESIGNER_SWITCH_TEMPLATE"] = {
+	backdrop = {edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1, bgFile = [[Interface\Buttons\WHITE8X8]], tileSize = 8, tile = true},
+	backdropcolor = designerBackgroundColor,
+	enabled_backdropcolor = designerBackgroundColor, --background while on
+	disabled_backdropcolor = designerBackgroundColor, --background while off
+	backdropbordercolor = {0, 0, 0, 1},
+	onenterbordercolor = {.5, .5, .5, 1},
+	width = 36,
+	height = 18,
+	is_toggle = true, --will call SetAsToggle()
+	toggle_knob_padding = 3,
+	toggle_knob_color_off = {.7, .7, .7, 1},
+	toggle_knob_color_on = {.62, .80, .92, 1}, --the slider thumb color
+}
+
+DF.slider_templates["DESIGNER_SLIDER_TEMPLATE"] = {
+	is_track = true, --will call SetAsTrack()
+	track_height = 4,
+	track_color = designerBackgroundColor, --background of the track
+	track_fill_color = {.24, .38, .49, 1},
+	track_fill_color_active = {.39, .73, .96, 1}, --while the thumb is dragged
+	thumbtexture = [[Interface\Buttons\WHITE8X8]],
+	thumbwidth = 6,
+	thumbheight = 16,
+	thumbcolor = {.62, .80, .92, 1},
+	thumbcolor_active = {.80, .94, 1, 1}, --while the thumb is dragged
+	amount_color = "white",
+	amount_size = 10,
+	amount_outline = "outline",
+	value_box = true, --will call SetValueBox()
+	value_box_side = "right", --"left", "right", "top" or "bottom"
+	value_box_width = 36,
+	value_box_height = 18,
+	value_box_backdropcolor = designerBackgroundColor, --background of the value box
+	value_box_bordercolor = {0, 0, 0, 1},
+}
+
+--no border on the box, resting or hovered; the list that opens below draws its own border and keeps it
+DF.dropdown_templates["DESIGNER_DROPDOWN_TEMPLATE"] = {
+	backdrop = {edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1, bgFile = [[Interface\Buttons\WHITE8X8]], tileSize = 8, tile = true},
+	backdropcolor = designerBackgroundColor,
+	onentercolor = designerBackgroundHoverColor,
+	backdropbordercolor = {0, 0, 0, 0},
+	onenterbordercolor = {0, 0, 0, 0},
+	dropicon = "Interface\\BUTTONS\\arrow-Down-Down",
+	dropiconsize = {16, 16},
+	dropiconpoints = {-2, -3},
+}
+
+--the color sits 1 pixel in from the edges so the border shows around it; the transparency grid behind it repeats
+--along the width
+DF.button_templates["DESIGNER_COLORPICK_TEMPLATE"] = {
+	backdrop = {edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1, bgFile = [[Interface\Buttons\WHITE8X8]], tileSize = 8, tile = true},
+	backdropcolor = designerBackgroundColor, --mostly covered by the color
+	backdropbordercolor = {0, 0, 0, 1},
+	onenterbordercolor = {.5, .5, .5, 1},
+	width = 36,
+	height = 18,
+	colorpick_inset = 1,
 }
 
 local templateTables = {DF.dropdown_templates, DF.button_templates, DF.switch_templates, DF.slider_templates, DF.font_templates}
@@ -3524,14 +3915,40 @@ end
 ---@param object table
 ---@param ... any
 ---@return any
-function DF:Mixin(object, ...) --safe copy from blizz api
+function DF:Mixin(object, ...)
+	return Mixin(object, ...)
+end
+function DF:MixinX(object, ...)
 	for i = 1, select("#", ...) do
-		local mixin = select(i, ...)
-		for key, value in pairs(mixin) do
-			object[key] = value
+		local kv = select(i, ...)
+		for k, v in pairs(kv) do
+			if (_G[k] and type(k) == "string") then
+				if (type(_G[k]) == DF.typeF) then
+					if (type(v) ~= "userdata") then
+						object[k] = _G[k]() or v
+						if (type(object[k]) == "string") then
+							--check if this is a hex color
+							if (object[k]:match("^0x")) then
+								local r, g, b, a = DF:ParseColors(object[k])
+								if (r) then
+									--r, g, b, a
+									object[k] = {r, g, b, a}
+								end
+							end
+						end
+						object[k:sub(1, 1)] = object[k]
+						if (type(v) == "table") then
+							DF:MixinX(v, {})
+						end
+					end
+				else
+					object[k] = v
+				end
+			else
+				object[k] = v
+			end
 		end
 	end
-	return object
 end
 
 -----------------------------
@@ -3591,7 +4008,7 @@ function DF:CreateAnimation(animationGroup, animationType, order, duration, arg1
 		anim:SetToAlpha(arg2)
 
 	elseif (animationType == "SCALE") then
-		if (DF.IsDragonflight() or DF.IsNonRetailWowWithRetailAPI() or DF.IsWarWow()) then
+		if (detailsFramework.IsDragonflightAndBeyond() or DF.IsNonRetailWowWithRetailAPI()) then
 			anim:SetScaleFrom(arg1, arg2)
 			anim:SetScaleTo(arg3, arg4)
 		else
@@ -4073,6 +4490,19 @@ local glow_overlay_onhide = function(self)
 	glow_overlay_stop(self)
 end
 
+--pick whichever spell alert template the running client actually ships, instead of guessing from the build number:
+--some clients (e.g. WoW Classic Titan) have neither the newer nor the legacy template, so CreateFrame() would
+--throw a hard "Couldn't find inherited node" error that isn't reliably catchable with pcall
+local create_glow_overlay_frame = function(frameName, parent)
+	if (DoesTemplateExist("ActionButtonSpellAlertTemplate")) then
+		return CreateFrame("frame", frameName, parent, "ActionButtonSpellAlertTemplate")
+	elseif (DoesTemplateExist("ActionBarButtonSpellActivationAlert")) then
+		return CreateFrame("frame", frameName, parent, "ActionBarButtonSpellActivationAlert")
+	else
+		return CreateFrame("frame", frameName, parent)
+	end
+end
+
 ---create a glow overlay around a frame, return a frame and also add parent.overlay to the parent frame
 ---@param self table
 ---@param parent frame
@@ -4086,7 +4516,9 @@ function DF:CreateGlowOverlay(parent, antsColor, glowColor)
 		frameName = string.sub(frameName, string.len(frameName)-49)
 	end
 
-	local glowFrame = CreateFrame("frame", frameName, parent, "ActionBarButtonSpellActivationAlert")
+	local glowFrame = create_glow_overlay_frame(frameName, parent)
+
+	--local glowFrame = CreateFrame("frame", frameName, parent)
 	glowFrame:HookScript("OnShow", glow_overlay_onshow)
 	glowFrame:HookScript("OnHide", glow_overlay_onhide)
 
@@ -4594,6 +5026,129 @@ function DF:ReskinSlider(slider, heightOffset)
 		slider.slider.thumb:SetSize(12, 12)
 		slider.slider.thumb:SetVertexColor(0.6, 0.6, 0.6, 0.95)
 
+	elseif (slider.Background and slider.Background:GetObjectType() == "Frame" and slider.Track and slider.Back and slider.Forward) then --classic
+		slider:SetWidth(slider:GetWidth() * 0.7)
+
+		local backdrop_Alpha = 0.3
+		DF:Mixin(slider.Background, BackdropTemplateMixin)
+		slider.Background:SetBackdrop({edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1})
+		slider.Background:SetBackdropBorderColor(0, 0, 0, backdrop_Alpha)
+
+		slider.Background.Begin:Hide()
+		slider.Background.End:Hide()
+		slider.Background.Middle:Hide()
+
+		local thumb = slider.Track.Thumb.thumbTexture
+		thumb:SetTexture([[Interface\AddOns\Details\images\icons2]])
+		thumb:SetTexCoord(482/512, 492/512, 104/512, 120/512)
+		thumb:SetSize(12, 12)
+		thumb:SetVertexColor(0.6, 0.6, 0.6, 0.95)
+
+		slider.Back:SetNormalTexture([[Interface\Buttons\Arrow-Up-Up]])
+		slider.Back:SetPushedTexture([[Interface\Buttons\Arrow-Up-Down]])
+		slider.Back:SetDisabledTexture([[Interface\Buttons\Arrow-Up-Disabled]])
+		slider.Back:GetNormalTexture():ClearAllPoints()
+		slider.Back:GetPushedTexture():ClearAllPoints()
+		slider.Back:GetDisabledTexture():ClearAllPoints()
+		slider.Back:GetNormalTexture():SetPoint("center", slider.Back, "center", 1, 1)
+		slider.Back:GetPushedTexture():SetPoint("center", slider.Back, "center", 1, 1)
+		slider.Back:GetDisabledTexture():SetPoint("center", slider.Back, "center", 1, 1)
+		slider.Back:SetSize(16, 16)
+		slider.Back.Texture:SetTexture([[Interface\Buttons\Arrow-Up-Up]])
+		slider.Back.Texture:Hide()
+
+		slider.Forward:SetNormalTexture([[Interface\Buttons\Arrow-Down-Up]])
+		slider.Forward:SetPushedTexture([[Interface\Buttons\Arrow-Down-Down]])
+		slider.Forward:SetDisabledTexture([[Interface\Buttons\Arrow-Down-Disabled]])
+		slider.Forward:GetNormalTexture():ClearAllPoints()
+		slider.Forward:GetPushedTexture():ClearAllPoints()
+		slider.Forward:GetDisabledTexture():ClearAllPoints()
+		slider.Forward:GetNormalTexture():SetPoint("center", slider.Forward, "center", 1, -5)
+		slider.Forward:GetPushedTexture():SetPoint("center", slider.Forward, "center", 1, -5)
+		slider.Forward:GetDisabledTexture():SetPoint("center", slider.Forward, "center", 1, -5)
+		slider.Forward:SetSize(16, 16)
+		slider.Forward.Texture:SetTexture([[Interface\Buttons\Arrow-Down-Up]])
+		slider.Forward.Texture:Hide()
+
+	elseif (slider.scrollBar and slider.scrollDown and slider.scrollUp and slider.ScrollChild) then --classic
+		local offset = 1 --space between the scrollbox and the scrollar
+
+		local backgroundColor_Red = 0.1
+		local backgroundColor_Green = 0.1
+		local backgroundColor_Blue = 0.1
+		local backgroundColor_Alpha = 1
+		local backdrop_Alpha = 0.3
+
+		local scrollBar = slider.scrollBar
+
+		DF:Mixin(scrollBar, BackdropTemplateMixin)
+		scrollBar:SetBackdrop({edgeFile = [[Interface\Buttons\WHITE8X8]], edgeSize = 1})
+		scrollBar:SetBackdropBorderColor(0, 0, 0, backdrop_Alpha)
+
+		local regions = {slider:GetRegions()}
+		for _, region in ipairs(regions) do
+			if region:GetObjectType() == "Texture" and region:GetTexture() == 136569 then
+				region:Hide()
+			end
+		end
+
+		scrollBar.thumbTexture:SetColorTexture(.5, .5, .5, .3)
+		scrollBar.thumbTexture:SetSize(12, 8)
+
+		local children = {scrollBar:GetChildren()}
+		for _, child in ipairs(children) do
+			if child.Normal and child.Pushed and child.Disabled then
+				local isUpButton = child.direction == 1
+				if (isUpButton) then
+					local normalTexture = child.Normal
+					normalTexture:SetTexture([[Interface\Buttons\Arrow-Up-Up]])
+					normalTexture:SetTexCoord(0, 1, .2, 1)
+
+					normalTexture:SetPoint("topleft", child, "topleft", offset, 0)
+					normalTexture:SetPoint("bottomright", child, "bottomright", offset, 0)
+
+					local pushedTexture = child.Pushed
+					pushedTexture:SetTexture([[Interface\Buttons\Arrow-Up-Down]])
+					pushedTexture:SetTexCoord(0, 1, .2, 1)
+
+					pushedTexture:SetPoint("topleft", child, "topleft", offset, 0)
+					pushedTexture:SetPoint("bottomright", child, "bottomright", offset, 0)
+
+					local disabledTexture = child.Disabled
+					disabledTexture:SetTexture([[Interface\Buttons\Arrow-Up-Disabled]])
+					disabledTexture:SetTexCoord(0, 1, .2, 1)
+					disabledTexture:SetAlpha(.5)
+
+					disabledTexture:SetPoint("topleft", child, "topleft", offset, 0)
+					disabledTexture:SetPoint("bottomright", child, "bottomright", offset, 0)
+
+				else
+					--down button
+					local normalTexture = child.Normal
+					normalTexture:SetTexture([[Interface\Buttons\Arrow-Down-Up]])
+					normalTexture:SetTexCoord(0, 1, 0, .8)
+
+					normalTexture:SetPoint("topleft", child, "topleft", offset, -4)
+					normalTexture:SetPoint("bottomright", child, "bottomright", offset, -4)
+
+					local pushedTexture = child.Pushed
+					pushedTexture:SetTexture([[Interface\Buttons\Arrow-Down-Down]])
+					pushedTexture:SetTexCoord(0, 1, 0, .8)
+
+					pushedTexture:SetPoint("topleft", child, "topleft", offset, -4)
+					pushedTexture:SetPoint("bottomright", child, "bottomright", offset, -4)
+
+					local disabledTexture = child.Disabled
+					disabledTexture:SetTexture([[Interface\Buttons\Arrow-Down-Disabled]])
+					disabledTexture:SetTexCoord(0, 1, 0, .8)
+					disabledTexture:SetAlpha(.5)
+
+					disabledTexture:SetPoint("topleft", child, "topleft", offset, -4)
+					disabledTexture:SetPoint("bottomright", child, "bottomright", offset, -4)
+				end
+			end
+		end
+
 	else
 		--up button
 		local offset = 1 --space between the scrollbox and the scrollar
@@ -4746,7 +5301,7 @@ function DF:GetCurrentSpecId()
 end
 
 local specs_per_class = {
-	["DEMONHUNTER"] = {577, 581},
+	["DEMONHUNTER"] = {577, 581}, --havoc, vengence
 	["DEATHKNIGHT"] = {250, 251, 252},
 	["WARRIOR"] = {71, 72, 73},
 	["MAGE"] = {62, 63, 64},
@@ -5208,16 +5763,15 @@ end
 
 -- TODO: maybe make this auto-generaded some day?...
 DF.CLEncounterID = {
-	{ID = 2423, Name = "The Tarragrue"},
-	{ID = 2433, Name = "The Eye of the Jailer"},
-	{ID = 2429, Name = "The Nine"},
-	{ID = 2432, Name = "Remnant of Ner'zhul"},
-	{ID = 2434, Name = "Soulrender Dormazain"},
-	{ID = 2430, Name = "Painsmith Raznal"},
-	{ID = 2436, Name = "Guardian of the First Ones"},
-	{ID = 2431, Name = "Fatescribe Roh-Kalo"},
-	{ID = 2422, Name = "Kel'Thuzad"},
-	{ID = 2435, Name = "Sylvanas Windrunner"},
+	{ID = 3176, Name = "Imperator Averzian"},
+	{ID = 3177, Name = "Vorasius"},
+	{ID = 3179, Name = "Fallen-King Salhadaar"},
+	{ID = 3178, Name = "Vaelgor & Ezzorak"},
+	{ID = 3180, Name = "Lightblinded Vanguard"},
+	{ID = 3181, Name = "Crown of the Cosmos"},
+	{ID = 3306, Name = "Chimaerus the Undreamt God"},
+	{ID = 3182, Name = "Belo'ren, Child of Al'ar"},
+	{ID = 3183, Name = "Midnight Falls"},
 }
 
 function DF:GetPlayerRole()
@@ -5368,6 +5922,111 @@ DF.SpecListByClass = {
 		1473,
 	},
 }
+
+---> https://wago.tools/db2/ChrSpecialization?page=1&sort%5BID%5D=asc
+local specInformation = {
+	[62] = {specId = 62, name = "Arcane", specIcon = 135932, role = "DAMAGER", classId = 8, className = "MAGE", specIndex = 0, flags = 0x3, primaryStatPriority = 0},
+	[63] = {specId = 63, name = "Fire", specIcon = 135810, role = "DAMAGER", classId = 8, className = "MAGE", specIndex = 1, flags = 0x3, primaryStatPriority = 0},
+	[64] = {specId = 64, name = "Frost", specIcon = 135846, role = "DAMAGER", classId = 8, className = "MAGE", specIndex = 2, flags = 0x3, primaryStatPriority = 0},
+	[65] = {specId = 65, name = "Holy", specIcon = 135920, role = "HEALER", classId = 2, className = "PALADIN", specIndex = 0, flags = 0x5, primaryStatPriority = 1},
+	[66] = {specId = 66, name = "Protection", specIcon = 236264, role = "TANK", classId = 2, className = "PALADIN", specIndex = 1, flags = 0x4, primaryStatPriority = 0},
+	[70] = {specId = 70, name = "Retribution", specIcon = 135873, role = "DAMAGER", classId = 2, className = "PALADIN", specIndex = 2, flags = 0x4, primaryStatPriority = 0},
+	[71] = {specId = 71, name = "Arms", specIcon = 132355, role = "DAMAGER", classId = 1, className = "WARRIOR", specIndex = 0, flags = 0x4, primaryStatPriority = 0},
+	[72] = {specId = 72, name = "Fury", specIcon = 132347, role = "DAMAGER", classId = 1, className = "WARRIOR", specIndex = 1, flags = 0x4, primaryStatPriority = 0},
+	[73] = {specId = 73, name = "Protection", specIcon = 132341, role = "TANK", classId = 1, className = "WARRIOR", specIndex = 2, flags = 0x4, primaryStatPriority = 0},
+	[102] = {specId = 102, name = "Balance", specIcon = 136096, role = "DAMAGER", classId = 11, className = "DRUID", specIndex = 0, flags = 0x3, primaryStatPriority = 0},
+	[103] = {specId = 103, name = "Feral", specIcon = 132115, role = "DAMAGER", classId = 11, className = "DRUID", specIndex = 1, flags = 0x4, primaryStatPriority = 3},
+	[104] = {specId = 104, name = "Guardian", specIcon = 132276, role = "TANK", classId = 11, className = "DRUID", specIndex = 2, flags = 0x4, primaryStatPriority = 3},
+	[105] = {specId = 105, name = "Restoration", specIcon = 136041, role = "HEALER", classId = 11, className = "DRUID", specIndex = 3, flags = 0x3, primaryStatPriority = 0},
+	[250] = {specId = 250, name = "Blood", specIcon = 135770, role = "TANK", classId = 6, className = "DEATHKNIGHT", specIndex = 0, flags = 0x4, primaryStatPriority = 5},
+	[251] = {specId = 251, name = "Frost", specIcon = 135773, role = "DAMAGER", classId = 6, className = "DEATHKNIGHT", specIndex = 1, flags = 0x4, primaryStatPriority = 5},
+	[252] = {specId = 252, name = "Unholy", specIcon = 135775, role = "DAMAGER", classId = 6, className = "DEATHKNIGHT", specIndex = 2, flags = 0x4, primaryStatPriority = 5},
+	[253] = {specId = 253, name = "Beast Mastery", specIcon = 461112, role = "DAMAGER", classId = 3, className = "HUNTER", specIndex = 0, flags = 0x2, primaryStatPriority = 2},
+	[254] = {specId = 254, name = "Marksmanship", specIcon = 236179, role = "DAMAGER", classId = 3, className = "HUNTER", specIndex = 1, flags = 0x2, primaryStatPriority = 2},
+	[255] = {specId = 255, name = "Survival", specIcon = 461113, role = "DAMAGER", classId = 3, className = "HUNTER", specIndex = 2, flags = 0x4, primaryStatPriority = 2},
+	[256] = {specId = 256, name = "Discipline", specIcon = 135940, role = "HEALER", classId = 5, className = "PRIEST", specIndex = 0, flags = 0x3, primaryStatPriority = 0},
+	[257] = {specId = 257, name = "Holy", specIcon = 237542, role = "HEALER", classId = 5, className = "PRIEST", specIndex = 1, flags = 0x3, primaryStatPriority = 0},
+	[258] = {specId = 258, name = "Shadow", specIcon = 136207, role = "DAMAGER", classId = 5, className = "PRIEST", specIndex = 2, flags = 0x3, primaryStatPriority = 0},
+	[259] = {specId = 259, name = "Assassination", specIcon = 236270, role = "DAMAGER", classId = 4, className = "ROGUE", specIndex = 0, flags = 0x4, primaryStatPriority = 3},
+	[260] = {specId = 260, name = "Outlaw", specIcon = 236286, role = "DAMAGER", classId = 4, className = "ROGUE", specIndex = 1, flags = 0x4, primaryStatPriority = 3},
+	[261] = {specId = 261, name = "Subtlety", specIcon = 132320, role = "DAMAGER", classId = 4, className = "ROGUE", specIndex = 2, flags = 0x4, primaryStatPriority = 3},
+	[262] = {specId = 262, name = "Elemental", specIcon = 136048, role = "DAMAGER", classId = 7, className = "SHAMAN", specIndex = 0, flags = 0x4b, primaryStatPriority = 0},
+	[263] = {specId = 263, name = "Enhancement", specIcon = 237581, role = "DAMAGER", classId = 7, className = "SHAMAN", specIndex = 1, flags = 0x104, primaryStatPriority = 2},
+	[264] = {specId = 264, name = "Restoration", specIcon = 136052, role = "HEALER", classId = 7, className = "SHAMAN", specIndex = 2, flags = 0x3, primaryStatPriority = 0},
+	[265] = {specId = 265, name = "Affliction", specIcon = 136145, role = "DAMAGER", classId = 9, className = "WARLOCK", specIndex = 0, flags = 0x43, primaryStatPriority = 0},
+	[266] = {specId = 266, name = "Demonology", specIcon = 136172, role = "DAMAGER", classId = 9, className = "WARLOCK", specIndex = 1, flags = 0x3, primaryStatPriority = 0},
+	[267] = {specId = 267, name = "Destruction", specIcon = 136186, role = "DAMAGER", classId = 9, className = "WARLOCK", specIndex = 2, flags = 0x3, primaryStatPriority = 0},
+	[268] = {specId = 268, name = "Brewmaster", specIcon = 608951, role = "TANK", classId = 10, className = "MONK", specIndex = 0, flags = 0x4, primaryStatPriority = 2},
+	[269] = {specId = 269, name = "Windwalker", specIcon = 608953, role = "DAMAGER", classId = 10, className = "MONK", specIndex = 2, flags = 0x44, primaryStatPriority = 2},
+	[270] = {specId = 270, name = "Mistweaver", specIcon = 608952, role = "HEALER", classId = 10, className = "MONK", specIndex = 1, flags = 0x5, primaryStatPriority = 0},
+	[535] = {specId = 535, name = "Ferocity", specIcon = 236159, role = "DAMAGER", classId = 0, className = "WARRIOR", specIndex = 0, flags = 0x20, primaryStatPriority = 0},
+	[536] = {specId = 536, name = "Cunning", specIcon = 132150, role = "DAMAGER", classId = 0, className = "WARRIOR", specIndex = 2, flags = 0x20, primaryStatPriority = 0},
+	[537] = {specId = 537, name = "Tenacity", specIcon = 132121, role = "TANK", classId = 0, className = "WARRIOR", specIndex = 1, flags = 0x20, primaryStatPriority = 0},
+	[577] = {specId = 577, name = "Havoc", specIcon = 1247264, role = "DAMAGER", classId = 12, className = "DEMONHUNTER", specIndex = 0, flags = 0x44, primaryStatPriority = 3},
+	[581] = {specId = 581, name = "Vengeance", specIcon = 1247265, role = "TANK", classId = 12, className = "DEMONHUNTER", specIndex = 1, flags = 0x4, primaryStatPriority = 3},
+	[1480] = {specId = 1480, name = "Devourer", specIcon = 7455386, role = "TANK", classId = 12, className = "DEMONHUNTER", specIndex = 1, flags = 0x4, primaryStatPriority = 3},
+	--[1480] = {specId = 1480, name = "Devourer", specIcon = 7455385, role = "DAMAGER", classId = 12, className = "DEMONHUNTER", specIndex = 2, flags = 0x3, primaryStatPriority = 3},
+	[1444] = {specId = 1444, name = "Initial", specIcon = 136048, role = "DAMAGER", classId = 7, className = "SHAMAN", specIndex = 4, flags = 0x3, primaryStatPriority = 0},
+	[1446] = {specId = 1446, name = "Initial", specIcon = 132355, role = "DAMAGER", classId = 1, className = "WARRIOR", specIndex = 4, flags = 0x44, primaryStatPriority = 5},
+	[1447] = {specId = 1447, name = "Initial", specIcon = 136096, role = "DAMAGER", classId = 11, className = "DRUID", specIndex = 4, flags = 0x14b, primaryStatPriority = 0},
+	[1448] = {specId = 1448, name = "Initial", specIcon = 461112, role = "DAMAGER", classId = 3, className = "HUNTER", specIndex = 4, flags = 0x42, primaryStatPriority = 2},
+	[1449] = {specId = 1449, name = "Initial", specIcon = 135846, role = "DAMAGER", classId = 8, className = "MAGE", specIndex = 4, flags = 0x43, primaryStatPriority = 0},
+	[1450] = {specId = 1450, name = "Initial", specIcon = 608953, role = "DAMAGER", classId = 10, className = "MONK", specIndex = 4, flags = 0x44, primaryStatPriority = 2},
+	[1451] = {specId = 1451, name = "Initial", specIcon = 135873, role = "DAMAGER", classId = 2, className = "PALADIN", specIndex = 4, flags = 0x44, primaryStatPriority = 5},
+	[1452] = {specId = 1452, name = "Initial", specIcon = 135940, role = "HEALER", classId = 5, className = "PRIEST", specIndex = 4, flags = 0x43, primaryStatPriority = 0},
+	[1453] = {specId = 1453, name = "Initial", specIcon = 236270, role = "DAMAGER", classId = 4, className = "ROGUE", specIndex = 4, flags = 0x44, primaryStatPriority = 3},
+	[1454] = {specId = 1454, name = "Initial", specIcon = 136145, role = "DAMAGER", classId = 9, className = "WARLOCK", specIndex = 4, flags = 0x43, primaryStatPriority = 0},
+	[1455] = {specId = 1455, name = "Initial", specIcon = 135775, role = "DAMAGER", classId = 6, className = "DEATHKNIGHT", specIndex = 4, flags = 0x44, primaryStatPriority = 5},
+	[1456] = {specId = 1456, name = "Initial", specIcon = 1247264, role = "DAMAGER", classId = 12, className = "DEMONHUNTER", specIndex = 4, flags = 0x44, primaryStatPriority = 3},
+	[1465] = {specId = 1465, name = "Initial", specIcon = 4574311, role = "DAMAGER", classId = 13, className = "EVOKER", specIndex = 4, flags = 0x3, primaryStatPriority = 0},
+	[1467] = {specId = 1467, name = "Devastation", specIcon = 4511811, role = "DAMAGER", classId = 13, className = "EVOKER", specIndex = 0, flags = 0x43, primaryStatPriority = 0},
+	[1468] = {specId = 1468, name = "Preservation", specIcon = 4511812, role = "HEALER", classId = 13, className = "EVOKER", specIndex = 1, flags = 0x3, primaryStatPriority = 0},
+	[1473] = {specId = 1473, name = "Augmentation", specIcon = 5198700, role = "DAMAGER", classId = 13, className = "EVOKER", specIndex = 2, flags = 0x3, primaryStatPriority = 0},
+	[1478] = {specId = 1478, name = "Adventurer", specIcon = 2055034, role = "DAMAGER", classId = 14, className = "ROGUE", specIndex = 4, flags = 0x2, primaryStatPriority = 4},
+}
+
+local specIconToSpecInformation = {
+	[7455385] = specInformation[1480], --Devourer
+	[7455386] = specInformation[1480], --Devourer
+}
+
+--make a table where the key is the specIcon and the value is the table from specInformation
+local specIconToInfo = {}
+for specId, info in pairs(specInformation) do
+	specIconToInfo[info.specIcon] = info
+end
+
+---@class specinfo : table
+---@field specId number
+---@field name string
+---@field specIcon number
+---@field role string
+---@field classId number
+---@field className string
+---@field specIndex number
+---@field flags number
+---@field primaryStatPriority number
+
+function DF:GetSpecInfoFromSpecId(specId)
+	return specInformation[specId]
+end
+
+--~spec
+function DF:GetSpecInfoFromSpecIcon(specIcon)
+	local specInfo = specIconToInfo[specIcon]
+	if (not specInfo) then
+		specInfo = specIconToSpecInformation[specIcon]
+		if specInfo then
+			return specInfo
+		end
+	end
+	return specIconToInfo[specIcon]
+end
+
+function DF:GetSpecIdFromSpecIcon(specIcon)
+	local info = specIconToInfo[specIcon]
+	return info and info.specId
+end
 
 ---return if the specId is a valid spec, it'll return false for specIds from the tutorial area
 ---@param self table
@@ -5521,6 +6180,42 @@ end
 	end
 
 
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+---repair
+--return the player gear durability in percent (0-100) and the durability of the lowest item equipped
+---@param self detailsframework
+---@return number gearDurability
+---@return number lowestGearDurability
+function DF:GetDurability()
+    local durabilityTotalPercent, totalItems = 0, 0
+    --hold the lowest item durability of all the player gear
+    --this prevent the case where the player has an average of 80% durability but an item with 15% durability
+    local lowestGearDurability = 100
+
+    for i = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
+        local durability, maxDurability = GetInventoryItemDurability(i)
+        if (durability and maxDurability) then
+            local itemDurability = durability / maxDurability * 100
+
+            if (itemDurability < lowestGearDurability) then
+                lowestGearDurability = itemDurability
+            end
+
+            durabilityTotalPercent = durabilityTotalPercent + itemDurability
+            totalItems = totalItems + 1
+        end
+    end
+
+    if (totalItems == 0) then
+        return 100, lowestGearDurability
+    end
+
+    return floor(durabilityTotalPercent / totalItems), lowestGearDurability
+end
+
+
+
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 --delta seconds reader
 
@@ -5660,7 +6355,7 @@ do
             --need to create the new object
             local newObject = self.newObjectFunc(self, unpack(self.payload))
             if (newObject) then
-				self.objectsCreated = self.objectsCreated + 0
+				self.objectsCreated = self.objectsCreated + 1
 				table.insert(self.inUse, newObject)
 				if (self.onAcquire) then
 					DF:QuickDispatch(self.onAcquire, newObject)

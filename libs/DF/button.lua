@@ -1,9 +1,10 @@
 
 --[=[
 	callback format:
-	function(button, clickType, param1, param2)
+	function(blizzardButton, clickType, param1, param2)
 	end
 
+	Use .MyObject to get the framework button object
 --]=]
 
 local detailsFramework = _G["DetailsFramework"]
@@ -281,8 +282,16 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 ------------------------------------------------------------------------------------------------------------
 --methods
 
+	---return the UIObject that is behind the wrapper table.
+	---@param self df_button
+	---@return button
+	function ButtonMetaFunctions:GetUIObject()
+		return self.widget
+	end
+
 	---change the function which will be called when the button is pressed
 	---callback function will receive the blizzard button as first parameter, click type as second, param1 and param2 as third and fourth
+	---@param self df_button
 	---@param func function
 	---@param param1 any
 	---@param param2 any
@@ -302,7 +311,7 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 				rawset(self, "param2", param2)
 			end
 
-		elseif (clickType or string.find(string.lower(clickType), "right")) then
+		elseif (clickType and string.find(string.lower(clickType), "right")) then
 			if (func) then
 				rawset(self, "funcright", func)
 			else
@@ -311,6 +320,10 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 		end
 	end
 
+	---set the parameters that will be passed to the callback function when the button is clicked
+	---@param self df_button
+	---@param param1 any
+	---@param param2 any
 	function ButtonMetaFunctions:SetParameters(param1, param2)
 		if (param1 ~= nil) then
 			rawset(self, "param1", param1)
@@ -321,19 +334,24 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 	end
 
 	---set the text shown on the button
+	---@param self df_button
 	---@param text string
 	function ButtonMetaFunctions:SetText(text)
 		self.button.text:SetText(text)
 	end
 
-	---set the text shown on the button and truncate it if it's too long
+	---set the text shown on the button and truncate it if it's bigger than maxWidth
+	---@param self df_button
+	---@param text string
+	---@param maxWidth number
 	function ButtonMetaFunctions:SetTextTruncated(text, maxWidth)
 		self.button.text:SetText(text)
 		detailsFramework:TruncateText(self.button.text, maxWidth)
 	end
 
 	---set the color of the button text
-	---@param ... any
+	---@param self df_button
+	---@param ... any color in any format accepted by detailsFramework:ParseColors, for example: "red" -> color name, "1, 0, 0" -> rgb, "1, 0, 0, 1" -> rgba, {1, 0, 0} -> a table rgb, {1, 0, 0, 1} -> a table rgba
 	function ButtonMetaFunctions:SetTextColor(...)
 		local red, green, blue, alpha = detailsFramework:ParseColors(...)
 		self.button.text:SetTextColor(red, green, blue, alpha)
@@ -341,18 +359,21 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 	ButtonMetaFunctions.SetFontColor = ButtonMetaFunctions.SetTextColor --alias
 
 	---set the size of the button text
+	---@param self df_button
 	---@param ... number
 	function ButtonMetaFunctions:SetFontSize(...)
 		detailsFramework:SetFontSize(self.button.text, ...)
 	end
 
 	---set the font into the button text
+	---@param self df_button
 	---@param font string
 	function ButtonMetaFunctions:SetFontFace(font)
 		detailsFramework:SetFontFace(self.button.text, font)
 	end
 
-	---comment
+	---set the textures for the button
+	---@param self df_button
 	---@param normalTexture any
 	---@param highlightTexture any
 	---@param pressedTexture any
@@ -396,6 +417,7 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 	end
 
 	---return the texture set into the icon with SetIcon()
+	---@param self df_button
 	---@return number|nil texture
 	function ButtonMetaFunctions:GetIconTexture()
 		if (self.icon) then
@@ -407,7 +429,7 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 
 	---add an icon to the left of the button text
 	---short method truncates the text: false = do nothing, nil = increate the button width, 1 = decrease the font size, 2 = truncate the text
-	---@param self table
+	---@param self df_button
 	---@param texture any
 	---@param width number|nil
 	---@param height number|nil
@@ -492,6 +514,7 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 		end
 	end
 
+	---filter mode: "BILLINEAR", "TRILINEAR", "NEAREST"
 	---@param self df_button
 	---@param filterMode texturefilter
 	function ButtonMetaFunctions:SetIconFilterMode(filterMode)
@@ -501,26 +524,40 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 	end
 
 	---query if the button is enabled or not
+	---@param self df_button
 	---@return boolean
 	function ButtonMetaFunctions:IsEnabled()
 		return self.button:IsEnabled()
 	end
 
 	---enable the button making it clickable and not grayed out
+	---@param self df_button
 	---@return unknown
 	function ButtonMetaFunctions:Enable()
+		--build menu add the key 'hasLabel' with the fontstring it create to show the option title
+		if self.hasLabel and self.hasLabel.__original_color then
+			self.hasLabel:SetTextColor(unpack(self.hasLabel.__original_color))
+		end
 		return self.button:Enable()
 	end
 
 	---disable the button making it unclickable and grayed out
+	---@param self df_button
 	---@return unknown
 	function ButtonMetaFunctions:Disable()
 		if (self.color_texture) then
-			self.color_texture:SetVertexColor(0.14, 0.14, 0.14)
+			--no need to remove the color
+			--self.color_texture:SetVertexColor(0.14, 0.14, 0.14)
+		end
+		--build menu add the key 'hasLabel' with the fontstring it create to show the option title
+		if self.hasLabel then
+			self.hasLabel.__original_color = self.hasLabel.__original_color or {self.hasLabel:GetTextColor()}
+			self.hasLabel:SetTextColor(0.5, 0.5, 0.5)
 		end
 		return self.button:Disable()
 	end
 
+	---@param self df_button
 	---@param enable boolean
 	function ButtonMetaFunctions:SetEnabled(enable)
 		if (enable) then
@@ -531,24 +568,28 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 	end
 
 	---simulate a click on the button
+	---@param self df_button
 	function ButtonMetaFunctions:Exec()
 		local frameWidget = self.widget
 		detailsFramework:CoreDispatch((frameWidget:GetName() or "Button") .. ":Exec()", self.func, frameWidget, "LeftButton", self.param1, self.param2)
 	end
 
 	---simulate a click on the button, but this function is called with a different name
+	---@param self df_button
 	function ButtonMetaFunctions:Click()
 		local frameWidget = self.widget
 		detailsFramework:CoreDispatch((frameWidget:GetName() or "Button") .. ":Click()", self.func, frameWidget, "LeftButton", self.param1, self.param2)
 	end
 
 	---simulate a right click on the button
+	---@param self df_button
 	function ButtonMetaFunctions:RightClick()
 		local frameWidget = self.widget
 		detailsFramework:CoreDispatch((frameWidget:GetName() or "Button") .. ":RightClick()", self.funcright, frameWidget, "RightButton", self.param1, self.param2)
 	end
 
---custom textures
+	---custom textures
+	---@param self df_button
 	function ButtonMetaFunctions:InstallCustomTexture()
 		--function deprecated, now just set a the standard template
 		self:SetTemplate(detailsFramework:GetTemplate("button", "OPTIONS_BUTTON_TEMPLATE"))
@@ -557,6 +598,8 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 ------------------------------------------------------------------------------------------------------------
 --scripts
 
+	---what happens when the mouse enters the button area
+	---@param button df_button
 	local OnEnter = function(button)
 		local object = button.MyObject
 
@@ -761,9 +804,9 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 
 		if ((x == button.x and y == button.y) or (button.mouse_down + 0.5 > GetTime() and button:IsMouseOver())) then
 			if (buttonType == "LeftButton") then
-				detailsFramework:CoreDispatch((button:GetName() or "Button") .. ":OnMouseUp()", object.func, button, buttonType, object.param1, object.param2)
+				xpcall(object.func, geterrorhandler(), button, buttonType, object.param1, object.param2)
 			else
-				detailsFramework:CoreDispatch((button:GetName() or "Button") .. ":OnMouseUp()", object.funcright, button, buttonType, object.param1, object.param2)
+				xpcall(object.funcright, geterrorhandler(), button, buttonType, object.param1, object.param2)
 			end
 		end
 	end
@@ -773,6 +816,7 @@ detailsFramework:Mixin(ButtonMetaFunctions, detailsFramework.ScriptHookMixin)
 ---receives a table where the keys are settings and the values are the values to set
 ---this is the list of keys the table support:
 ---width, height, icon|table, textcolor, textsize, textfont, textalign, backdrop, backdropcolor, backdropbordercolor, onentercolor, onleavecolor, onenterbordercolor, onleavebordercolor
+---@param self df_button
 ---@param template table|string
 function ButtonMetaFunctions:SetTemplate(template)
 	template = detailsFramework:ParseTemplate(self.type, template)
@@ -861,9 +905,28 @@ function ButtonMetaFunctions:SetTemplate(template)
 			self.background_texture:SetDrawLayer("overlay", 6)
 			self.background_texture:SetPoint("topleft", self.color_texture, "topleft", 2, -2)
 			self.background_texture:SetPoint("bottomright", self.color_texture, "bottomright", -2, 2)
+			self.background_inset = 4
 
 			self.widget.texture_disabled:SetTexture([[Interface\CHARACTERFRAME\TempPortraitAlphaMaskSmall]], "CLAMP", "CLAMP", "TRILINEAR")
 		end
+
+	--a color picker drawn with a backdrop can keep its border showing: the color and the transparency grid are
+	--pulled in from the edges by colorpick_inset. set every time, so a pooled picker does not keep an old inset
+	elseif (self.__iscolorpicker) then
+		local inset = template.colorpick_inset or 0
+
+		self.color_texture:ClearAllPoints()
+		self.color_texture:SetPoint("topleft", self.widget, "topleft", inset, -inset)
+		self.color_texture:SetPoint("bottomright", self.widget, "bottomright", -inset, inset)
+
+		self.background_texture:ClearAllPoints()
+		self.background_texture:SetPoint("topleft", self.widget, "topleft", inset, -inset)
+		self.background_texture:SetPoint("bottomright", self.widget, "bottomright", -inset, inset)
+		self.background_inset = inset
+	end
+
+	if (self.__iscolorpicker and self.RefreshBackgroundTiles) then
+		self:RefreshBackgroundTiles()
 	end
 end
 
@@ -881,6 +944,7 @@ end
 
 	local createButtonWidgets = function(self)
 		self:SetSize(100, 20)
+		self:SetPushedTextOffset(0, 0)
 
 		self.text = self:CreateFontString("$parent_Text", "ARTWORK", "GameFontNormal")
 		self.text:SetJustifyH("CENTER")
@@ -897,8 +961,13 @@ end
 		self:SetScript("OnEnable", onEnableFunc)
 	end
 
+	---@class df_blizzbutton : button
+	---@field text fontstring
+	---@field MyObject df_button
+
 	---@class df_button : button, df_scripthookmixin, df_widgets
-	---@field widget button
+	---@field widget df_blizzbutton
+	---@field button df_blizzbutton
 	---@field tooltip string
 	---@field shown boolean
 	---@field width number
@@ -923,17 +992,25 @@ end
 	---@field IsEnabled fun(self: df_button) : boolean returns true if the button is enabled
 	---@field SetIcon fun(self: df_button,texture: string|number, width: number|nil, height: number|nil, layout: string|nil, texcoord: table|nil, overlay: table|nil, textDistance: number|nil, leftPadding: number|nil, textHeight: number|nil, shortMethod: any|nil)
 	---@field GetIconTexture fun(self: df_button) : string returns the texture path of the button icon
+	---@field GetUIObject fun(self: df_button) : button returns the UIObject that is behind the wrapper table
 	---@field SetTexture fun(self: df_button, normalTexture: any, highlightTexture: any, pressedTexture: any, disabledTexture: any) set the regular button textures
 	---@field SetFontFace fun(self: df_button, font: string) set the button font
 	---@field SetFontSize fun(self: df_button, size: number) set the button font size
-	---@field SetTextColor fun(self: df_button, color: any) set the button text color
+	---@field SetTextColor fun(self: df_button, color: any, g:number?, b:number?, a:number?) set the button text color
 	---@field SetText fun(self: df_button, text: string) set the button text
 	---@field SetTextTruncated fun(self: df_button, text: string, maxWidth: number) set the button text and truncate it if it's too long
 	---@field SetParameters fun(self: df_button, param1: any, param2: any) set the parameters for the button callback function
 	---@field SetClickFunction fun(self: df_button, func: function, param1: any, param2: any, clickType: "left"|"right"|nil)
 	---@field SetIconFilterMode fun(self: df_button, filterMode: any) set the filter mode for the icon, execute after SetIcon()
 
-	---create a Details Framework button
+	---create a Details Framework button.
+	---This function returns a wrapper Lua table, NOT a Blizzard frame. The underlying UIObject (the
+	---Blizzard button frame) is accessible at `wrapper.widget` or via `wrapper:GetUIObject()`. Method
+	---calls on the wrapper itself are fine (the metatable forwards them), but when the wrapper is
+	---passed AS AN ARGUMENT to a Blizzard API that expects a frame — e.g. as a `SetPoint` relative
+	---anchor, a `CreateFrame` parent, a `GameTooltip:SetOwner` target, or a secure-template ref —
+	---it MUST be unwrapped via `wrapper:GetUIObject()` first, otherwise the C side will error or
+	---misbehave because the wrapper has no frame userdata.
 	---@param parent frame
 	---@param callback function
 	---@param width number
@@ -949,6 +1026,7 @@ end
 	---@param textTemplate table|nil
 	---@return df_button
 	function detailsFramework:CreateButton(parent, callback, width, height, text, param1, param2, texture, member, name, shortMethod, buttonTemplate, textTemplate)
+		--returns a wrapper table (not a frame); unwrap via wrapper:GetUIObject() / wrapper.widget when handing to Blizzard APIs
 		return detailsFramework:NewButton(parent, parent, name, member, width, height, callback, param1, param2, texture, text, shortMethod, buttonTemplate, textTemplate)
 	end
 
@@ -1009,9 +1087,9 @@ end
 		buttonObject.text_overlay = _G[name .. "_Text"]
 		buttonObject.disabled_overlay = _G[name .. "_TextureDisabled"]
 
-		--check for atlas
 		texture = texture or ""
-
+		
+		--check for atlas
 		local bSetTexture = false
 		if (type(texture) == "string") then
 			local isAtlas = C_Texture.GetAtlasInfo(texture)
@@ -1028,8 +1106,18 @@ end
 
 			elseif (detailsFramework:IsHtmlColor(texture)) then
 				local r, g, b, a = detailsFramework:ParseColors(texture)
-				self.icon:SetColorTexture(r, g, b, a)
+				buttonObject.button:SetNormalTexture("")
+				buttonObject.button:GetNormalTexture():SetColorTexture(r, g, b, a)
+				buttonObject.button:SetPushedTexture("")
+				buttonObject.button:GetPushedTexture():SetColorTexture(r, g, b, a)
+				buttonObject.button:SetDisabledTexture("")
+				buttonObject.button:GetDisabledTexture():SetColorTexture(r, g, b, a)
+				buttonObject.button:SetHighlightTexture("")
+				buttonObject.button:GetHighlightTexture():SetColorTexture(r, g, b, a)
 				bSetTexture = true
+
+			elseif (texture == "") then
+				bSetTexture = true -- setting textures with an empty string causes green rectangles
 			end
 		end
 
@@ -1121,7 +1209,7 @@ end
 	end
 
 ------------------------------------------------------------------------------------------------------------
---color picker button
+---color picker button
 	local pickcolorCallback = function(self, red, green, blue, alpha, button)
 		alpha = math.max(0, math.min(1, alpha))
 		button.MyObject.color_texture:SetVertexColor(red, green, blue, alpha)
@@ -1150,6 +1238,73 @@ end
 		return self.color_texture:GetVertexColor()
 	end
 
+	--the grid shown behind the color to indicate transparency
+	local COLORPICK_BACKGROUND_ATLAS = "AnimCreate_Icon_Texture"
+
+	--the transparency grid is a square texture. on a picker wider than tall it is repeated side by side at its own
+	--size rather than stretched, the last copy cut to fit; on a square or taller picker the single texture fills it
+	---@param colorPickButton df_colorpickbutton
+	local refreshColorPickBackgroundTiles = function(colorPickButton)
+		local buttonFrame = colorPickButton.widget
+		local background = colorPickButton.background_texture
+		local tiles = colorPickButton.background_tiles
+		local inset = colorPickButton.background_inset or 0
+		local width = buttonFrame:GetWidth() - (inset * 2)
+		local height = buttonFrame:GetHeight() - (inset * 2)
+		local atlasInfo = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(COLORPICK_BACKGROUND_ATLAS)
+
+		local tileCount = 0
+		if (atlasInfo and height > 0 and width > height + 0.5) then
+			tileCount = math.ceil(width / height)
+		end
+
+		if (tileCount == 0) then
+			background:Show()
+		else
+			background:Hide()
+
+			local drawLayer, subLevel = background:GetDrawLayer()
+
+			for tileIndex = 1, tileCount do
+				local tile = tiles[tileIndex]
+				if (not tile) then
+					tile = buttonFrame:CreateTexture(nil, drawLayer)
+					tiles[tileIndex] = tile
+				end
+
+				local tileWidth = math.min(height, width - ((tileIndex - 1) * height))
+
+				tile:SetDrawLayer(drawLayer, subLevel)
+				tile:SetAlpha(background:GetAlpha())
+				tile:ClearAllPoints()
+				--the grid texture keeps its rect while hidden, so it still marks where the tiles start
+				tile:SetPoint("topleft", background, "topleft", (tileIndex - 1) * height, 0)
+				tile:SetSize(tileWidth, height)
+
+				if (tileWidth < height) then
+					--the atlas is a region of a larger file, so the cut is made inside that region
+					local left = atlasInfo.leftTexCoord
+					local right = left + ((atlasInfo.rightTexCoord - left) * (tileWidth / height))
+					tile:SetTexture(atlasInfo.file)
+					tile:SetTexCoord(left, right, atlasInfo.topTexCoord, atlasInfo.bottomTexCoord)
+				else
+					tile:SetAtlas(COLORPICK_BACKGROUND_ATLAS)
+				end
+
+				tile:Show()
+			end
+		end
+
+		for tileIndex = tileCount + 1, #tiles do
+			tiles[tileIndex]:Hide()
+		end
+	end
+
+	---@param buttonFrame button
+	local onColorPickSizeChanged = function(buttonFrame)
+		refreshColorPickBackgroundTiles(buttonFrame.MyObject)
+	end
+
 	---@class df_colorpickbutton : df_button
 	---@field color_callback function
 	---@field Cancel function
@@ -1158,8 +1313,17 @@ end
 	---@field __iscolorpicker boolean
 	---@field color_texture texture
 	---@field background_texture texture
-
-	---create a button which opens a color picker when clicked
+	---@field background_tiles texture[] copies of the transparency grid laid side by side on a picker wider than tall
+	---@field background_inset number how far the color and the grid sit in from the button's edges
+	---@field RefreshBackgroundTiles fun(self:df_colorpickbutton) lay the transparency grid out again for the current size
+	---create a button which opens a color picker when clicked.
+	---This function returns a wrapper Lua table, NOT a Blizzard frame. The underlying UIObject (the
+	---Blizzard button frame) is accessible at `wrapper.widget` or via `wrapper:GetUIObject()` (inherited
+	---from df_button). Method calls on the wrapper itself are fine (the metatable forwards them), but
+	---when the wrapper is passed AS AN ARGUMENT to a Blizzard API that expects a frame — e.g. as a
+	---`SetPoint` relative anchor, a `CreateFrame` parent, a `GameTooltip:SetOwner` target, or a
+	---secure-template ref — it MUST be unwrapped via `wrapper:GetUIObject()` first, otherwise the C
+	---side will error or misbehave because the wrapper has no frame userdata.
 	---@param parent table
 	---@param name string|nil
 	---@param member string|nil
@@ -1168,6 +1332,7 @@ end
 	---@param buttonTemplate table|nil
 	---@return df_colorpickbutton
 	function detailsFramework:CreateColorPickButton(parent, name, member, callback, alpha, buttonTemplate)
+		--returns a wrapper table (not a frame); unwrap via wrapper:GetUIObject() / wrapper.widget when handing to Blizzard APIs
 		return detailsFramework:NewColorPickButton(parent, name, member, callback, alpha, buttonTemplate)
 	end
 
@@ -1187,9 +1352,15 @@ end
 		local background = colorPickButton:CreateTexture("$parentBackgroupTransparency", "background", nil, 2)
 		background:SetPoint("topleft", colorPickButton.widget, "topleft", 0, 0)
 		background:SetPoint("bottomright", colorPickButton.widget, "bottomright", 0, 0)
-		background:SetAtlas("AnimCreate_Icon_Texture")
+		background:SetAtlas(COLORPICK_BACKGROUND_ATLAS)
 		background:SetAlpha(0.3)
 		colorPickButton.background_texture = background
+
+		--copies of the grid laid side by side when the picker is wider than tall, see refreshColorPickBackgroundTiles
+		colorPickButton.background_tiles = {}
+		colorPickButton.background_inset = 0
+		colorPickButton.RefreshBackgroundTiles = refreshColorPickBackgroundTiles
+		colorPickButton.widget:HookScript("OnSizeChanged", onColorPickSizeChanged)
 
 		--texture which shows the texture color
 		local colorTexture = colorPickButton:CreateTexture("$parentTex", "overlay")
@@ -1292,7 +1463,7 @@ end
 	---@param blue number|nil
 	---@param alpha number|nil
 	function detailsFramework:SetButtonVertexColor(button, red, green, blue, alpha)
-        red, green, blue, alpha = detailsFramework:ParseColor(red, green, blue, alpha)
+        red, green, blue, alpha = detailsFramework:ParseColors(red, green, blue, alpha)
         local normalTexture = button:GetNormalTexture()
         local pushedTexture = button:GetPushedTexture()
         local highlightTexture = button:GetHighlightTexture()
@@ -1328,7 +1499,6 @@ end
 ---@field GetFontString fun(self: df_tabbutton) : fontstring --get the fontstring used to display the tab text
 ---@field IsSelected fun(self: df_tabbutton): boolean --get a boolean representing if the tab is selected
 ---@field Reset fun(self: df_tabbutton) --set all textures to their default values, set the text to an empty string, set the selected state to false
-
 detailsFramework.TabButtonMixin = {
 	---set the text of the tab button
 	---@param self df_tabbutton
@@ -1500,7 +1670,6 @@ detailsFramework.CloseButtonMixin = {
 ---@field OnClick fun(self: df_closebutton)
 ---@field OnEnter fun(self: df_closebutton)
 ---@field OnLeave fun(self: df_closebutton)
-
 ---create a close button which when clicked will hide the parent frame
 ---@param parent frame
 ---@param frameName string|nil

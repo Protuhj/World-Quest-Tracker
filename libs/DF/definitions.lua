@@ -25,7 +25,7 @@
 ---@field packhashsubtable fun(tbl:table) : string pack a hash table where the value of the key is a numerical table, example: {key1 = {1, 2, 3}, key2 = {4, 6}, key3 = {7}}, result: "key1,3,1,2,3,key2,2,4,6,key3,1,7"
 ---@field unpackhashsubtable fun(tbl:table) : table unpack a table packed with packhashsubtable()
 ---@field inserts fun(tbl:table, ...) : table receives an indexed table and N arguments, add all arguments passed into the table
-
+---@field isequal fun(tbl1:table, tbl2:table) : boolean check if two indexed tables are equal
 
 ---@class df_language : table
 ---@field Register fun(addonId:any, languageId:string, gameLanguageOnly:boolean?) : table
@@ -118,6 +118,10 @@ GameCooltipFrame2 = {}
 ---@field checked_yoffset any
 ---@field checked_size_percent any
 ---@field checked_color any
+---@field is_track any
+---@field track_height any
+---@field track_color any
+---@field track_fill_color any
 
 
 
@@ -134,7 +138,6 @@ GameCooltipFrame2 = {}
 ---| "switch"
 ---| "slider"
 
-
 ---@class detailsframework
 ---@field dversion number
 ---@field OnLoginSchedules function[]
@@ -148,9 +151,11 @@ GameCooltipFrame2 = {}
 ---@field TimeLine_LineMixin df_timeline_line_mixin
 ---@field TimeLineMixin df_timeline_mixin
 ---@field NameplateBorderMixin df_nameplate_border_mixin
+---@field SavedVars addon_savedvariables
 ---@field RoleTypes roleinfo[]
 ---@field Language df_language
 ---@field Ejc df_ejc
+---@field FrameStrataLevels framestrata[] all available frame strata levels
 ---@field KeybindMixin df_keybindmixin
 ---@field ScriptHookMixin df_scripthookmixin
 ---@field EditorMixin df_editormixin
@@ -162,6 +167,7 @@ GameCooltipFrame2 = {}
 ---@field Math df_math
 ---@field FontOutlineFlags table<outline, boolean>
 ---@field table df_table_functions
+---@field string df_strings
 ---@field AnchorPoints string[] localized point names
 ---@field AnchorPointsByIndex string[] api point names
 ---@field AnchorPointsToInside table<anchorid, anchorid>
@@ -189,6 +195,7 @@ GameCooltipFrame2 = {}
 ---@field TalentExporter table
 ---@field FormatNumber fun(number:number) : string abbreviate a number, e.g. 1000 -> 1k 1000 -> 1천, depending on the client language
 ---@field UnitGroupRolesAssigned fun(unitId: unit, bUseSupport:boolean?, specId: specializationid?) : string there's no self here
+---@field GetPlayerRole fun(self:detailsframework) : string only get the role of the player
 ---@field ConvertRole fun(self:table, value:string|number, valueType:string?) : string|number if passed a role name return a number, if passed a number return the role name, if value type is passed it forces the return to be a number or a string
 ---@field IsDragonflight fun():boolean
 ---@field IsDragonflightAndBeyond fun():boolean
@@ -206,6 +213,17 @@ GameCooltipFrame2 = {}
 ---@field IsDragonflightWow fun():boolean
 ---@field IsWarWow fun():boolean
 ---@field IsTWWWow fun():boolean
+---@field IsMidnightWow fun():boolean
+---@field IsNotMidnightWow fun():boolean
+---@field IsWarWowOrBelow fun():boolean
+---@field IsValidWidgetForBuildMenu fun(self:table, widgetType:string) : boolean check if a widget type is valid to be added in the build menu.
+---@field IsAddonApocalypseWow fun():boolean
+---@field IsForeverWow fun():boolean
+---@field IsMidnightWowAPI fun():boolean
+---@field CreateHealthBar fun(self:table, parent:frame, name:string, settingsOverride:table) : df_healthbar
+---@field CreateCastBar fun(self:table, parent:frame, name:string, settingsOverride:table) : df_castbar
+---@field CreateUnitFrame fun(self:table, parent:frame, name:string, settingsOverride:table) : df_unitframe
+---@field CreatePowerBar fun(self:table, parent:frame, name:string, settingsOverride:table) : df_powerbar
 ---@field CreateFullBorder fun(self:table, name:string, parent:frame) : border_frame
 ---@field CreateButton fun(self:table, parent:frame, func:function, width:number, height:number, text:any, param1:any, param2:any, texture:atlasname|texturepath|textureid|nil, member:string?, name:string?, shortMethod:any, buttonTemplate:table?, textTemplate:table?) : df_button callback function(blizzButton, clickType, param1, param2) end
 ---@field CreateCloseButton fun(self:table, parent:frame, frameName:string?) : df_closebutton
@@ -216,6 +234,13 @@ GameCooltipFrame2 = {}
 ---@field CreateTextureInfo fun(self:table, texture:atlasname|texturepath|textureid, width:number?, height:number?, left:number?, right:number?, top:number?, bottom:number?, imageWidthnumber?, imageHeightnumber?) : table deprecated, use: DetailsFramework:CreateAtlas()
 ---@field CreateLabel fun(self:table, parent:frame, text:any, size:any?, color:any?, font:string?, member:string?, name:string?, layer:drawlayer?) : df_label
 ---@field CreateDropDown fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown
+---@field CreateDropDownWithText fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown_text
+---@field CreateStatusbarTextureDropDown fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown
+---@field CreateStatusbarTextureListGenerator fun(self:table, callback:function) : function return a function which when called returns a table filled with all statusbar textures available and ready to be used on dropdowns
+---@field CreateFrameStrataDropDown fun(self:table, parent:frame, callback:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown
+---@field CreateFrameStrataListGenerator fun(self:table, callback:function) : function return a function which when called returns a table filled with all frame strata levels available and ready to be used on dropdowns
+---@field CreateBackgroundDropDown fun(self:table, parent:frame, callback:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?, bIncludeDefault:boolean?) : df_dropdown
+---@field CreateBackgroundListGenerator fun(self:table, callback:function, bIncludeDefault:boolean?) : function return a function which when called returns a table filled with all background textures available and ready to be used on dropdowns
 ---@field CreateFontDropDown fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?, bIncludeDefault:boolean?) : df_dropdown
 ---@field CreateColorDropDown fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown
 ---@field CreateOutlineDropDown fun(self:table, parent:frame, func:function, default:any, width:number?, height:number?, member:string?, name:string?, template:table?) : df_dropdown
@@ -260,6 +285,7 @@ GameCooltipFrame2 = {}
 ---@field CreateSimpleFrame fun(self:table, parent:frame, width:number?, height:number?, title:string?, frameName:string?, panelOptions:table?, savedVariableTable:table?) : simplepanel
 ---@field CreateAnts fun(self:table, parent:frame, antTable:df_anttable, leftOffset:number?, rightOffset:number?, topOffset:number?, bottomOffset:number?) : frame
 ---@field CreateBorder fun(self:table, parent:frame, alpha1:number?, alpha2:number?, alpha3:number?) : frame
+---@field CreateProfilePanel fun(self:table, addonObject:table, frameName:string, parentFrame:frame, options:table?) : df_profilepanel
 ---@field CreateMenuWithGridScrollBox fun(self:table, parent:frame, name:string?, refreshMeFunc:function, refreshButtonFunc:function, clickFunc:function, onCreateButton:function, gridScrollBoxOptions:df_gridscrollbox_options) : df_gridscrollbox create a scrollbox with a grid layout to be used as a menu
 ---@field CreateSearchBox fun(self:table, parent:frame, callback:function) : df_searchbox
 ---@field CreateHeader fun(self:table, parent:frame, headerTable:df_headercolumndata[], options:table?, frameName:string?) : df_headerframe
@@ -279,8 +305,10 @@ GameCooltipFrame2 = {}
 ---@field CreateTitleBar fun(self:table, parent:frame, titleText:string) : df_titlebar
 ---@field CreateElapsedTimeFrame fun(self:table, parent:frame, name:string?, options:df_elapsedtime_options?) : df_elapsedtime
 ---@field CreateIconRow fun(self:table, parent:frame, name:string?, options:table?) : df_iconrow
+---@field CreateRightClickToClose fun(self:table, parent:uiobject, xOffset:number?, yOffset:number?, color:any?, fontSize:number?) : df_label create a label at the top-right corner of the parent frame with the text "Right Click to Close", when clicked with right mouse button it'll hide the parent frame
 ---@field ConvertAnchorPointToInside fun(self:table, anchorPoint:anchorid) : anchorid
 ---@field ExpansionHasAugEvoker fun():boolean
+---@field ExpansionHasEvoker fun():boolean
 ---@field LoadSpellCache fun(self:table, hashMap:table, indexTable:table, allSpellsSameName:table) : hashMap:table, indexTable:table, allSpellsSameName:table load all spells in the game and add them into the passed tables
 ---@field UnloadSpellCache fun(self:table) wipe the table contents filled with LoadSpellCache()
 ---@field GetCurrentClassName fun(self:table) : string return the name of the class the player is playing
@@ -293,6 +321,7 @@ GameCooltipFrame2 = {}
 ---@field GetTextWidth fun(self:table, text:string, fontSize:number?) : number return the width of a text string
 ---@field GetCursorPosition fun(self:table) : number, number return the mouse position scaled by UIScale, use :SetPoint("bottomleft", UIParent, "bottomleft", DetailsFramework:GetMousePosition()) to anchor a frame to where the mouse is
 ---@field GetClassIdByFileName fun(self:table, fileName:string) : number return the classId of a class by its file name
+---@field GetDurability fun(self:table) : number, number return the current gear durability and the lowest gear durability percentage
 ---@field IsValidSpecId fun(self:table, specId:number):boolean check if the passed specId is valid for the player class, also return false for tutorial specs
 ---@field GetDragonlightTalentString fun(self:table):string return the talent config string
 ---@field GetClassList fun(self:table):{ID:number, Name:string, FileString:string, Texture:string, TexCoord:number[]}[]
@@ -306,10 +335,13 @@ GameCooltipFrame2 = {}
 ---@field AddRoundedCornersToFrame fun(self:table, frame:frame, optionsTable:df_roundedpanel_preset?)
 ---@field ParseColors fun(self:table, red:any, green:number?, blue:number?, alpha:number?) : red, green, blue, alpha
 ---@field Mixin fun(self:table, target:table, ...) : table
+---@field MixinX fun(self:table, target:table, ...)
 ---@field SetButtonTexture fun(self:table, button:button|df_button, texture:atlasname|texturepath|textureid)
+---@field SetFont fun(self:table, fontstring:fontstring, font:string, size:number?, flags:string?) set font attributes is passed
 ---@field SetFontSize fun(self:table, fontstring:fontstring, size:number)
 ---@field GetFontSize fun(self:table, fontstring:fontstring) : number return the font size of the fontstring
 ---@field SetFontColor fun(self:table, fontstring:fontstring, red:any, green:number?, blue:number?, alpha:number?)
+---@field SetOptionLabelEnabled fun(self:table, widget:table, bIsEnabled:boolean) gray out the option name BuildMenu shows beside a widget while it is disabled, and restore its color once enabled
 ---@field SetFontFace fun(self:table, fontstring:fontstring, font:string)
 ---@field SetFontDefault fun(self:table, fontstring:fontstring)
 ---@field GetFontFace fun(self:table, fontstring:fontstring) : string return the font face of the fontstring
@@ -319,11 +351,12 @@ GameCooltipFrame2 = {}
 ---@field RemoveOwnerName fun(self:table, name:string) : string, number removes the owner name from a name string, the owner name must be between < and >
 ---@field CleanUpName fun(self:table, name:string) : string removes the realm name and owner name from a name string
 ---@field IntegerToTimer fun(self:table, time:number) : string convert a number to a timer string, e.g. 150 -> 2:30
+---@field IntegerToCooldownTime fun(self:table, time:number) : string convert a number to a cooldown time string, e.g. 3610 seconds -> "1h"
 ---@field GroupIterator fun(self:table, callback:function, ...) iterate over the group, calling the callback function for each group member
 ---@field CommaValue fun(self:table, value:number) : string convert a number to a string with commas, e.g. 1000000 -> 1,000,000
 ---@field SplitTextInLines fun(self:table, text:string) : string[] split a text into lines
 ---@field SetAnchor fun(self:table, widget:uiobject, anchorTable:df_anchor, anchorTo:uiobject?) only adjust the anchors of a widget, does not save values
----@field AddTextureToText fun(self:table, text:string, textureInfo:table, bAddSpace:boolean?, bAddAfterText:any) : string textureInfo is a table with .texture .width .height .coords{left, right, top, bottom}
+---@field AddTextureToText fun(self:table, text:string, textureInfo:table, bAddSpace:boolean?, bAddAfterText:any) : string, string textureInfo is a table with .texture .width .height .coords{left, right, top, bottom}
 ---@field ApplyStandardBackdrop fun(self:table, frame:frame, bUseSolidColor:boolean?, alphaScale:number?)
 ---@field NewLabel fun(self:table, parent:frame, container:frame, name:string?, member:string?, text:string|table, font:string?, size:any?, color:any?, layer:drawlayer?) : df_label
 ---@field NewDropDown fun(self:table, parent:frame, container:frame?, name:string?, member:string?, width:number?, height:number?, func:function, default:any, template:table?) : df_dropdown
@@ -341,6 +374,7 @@ GameCooltipFrame2 = {}
 ---@field GetSizeFromPercent fun(self:table, uiObject:uiobject, percent:number) : number get the min size of a uiObject and multiply it by the percent passed
 ---@field BuildMenu fun(self:table, parent:frame, menuOptions:df_menu_table[], xOffset:number?, yOffset:number?, height:number?, useColon:boolean?, textTemplate:table?, dropdownTemplate:table?, switchTemplate:table?, switchIsCheckbox:boolean?, sliderTemplate:table?, buttonTemplate:table?, valueChangeHook:function?)
 ---@field BuildMenuVolatile fun(self:table, parent:frame, menuOptions:df_menu_table[], xOffset:number?, yOffset:number?, height:number?, useColon:boolean?, textTemplate:table?, dropdownTemplate:table?, switchTemplate:table?, switchIsCheckbox:boolean?, sliderTemplate:table?, buttonTemplate:table?, valueChangeHook:function?)
+---@field RefreshOptionsDisabledState fun(self:table, parent:frame) re-run every disableif of a menu built on 'parent' without setting any widget's value again
 ---@field GetColorBrightness fun(self:table, r:number, g:number, b:number) : number return the brightness of a color from zero to one
 ---@field GetColorHue fun(self:table, r:number, g:number, b:number) : number return the hue of a color from red to blue to green to  yellow and back to red
 ---@field IsHtmlColor fun(self:table, colorName:any) : unknown return true if DF.alias_text_colors has the colorName as a key
@@ -358,6 +392,7 @@ GameCooltipFrame2 = {}
 ---@field SortOrder3R fun(t1:table, t2:table) : boolean
 ---@field Trim fun(self:table, string:string) : string
 ---@field trim fun(self:table, string:string) : string
+---@field Acronym fun(self:table, phrase:string) : string
 ---@field TruncateTextBinarySearch fun(self:table, fontString:fontstring, maxWidth:number) : nil
 ---@field TruncateTextSafeBinarySearch fun(self:table, fontString:fontstring, maxWidth:number) : nil
 ---@field TruncateTextSafe fun(self:table, fontString:fontstring, maxWidth:number) : nil
@@ -375,7 +410,9 @@ GameCooltipFrame2 = {}
 ---@field SetTemplate fun(self:table, frame:uiobject, template:string)
 ---@field ParseTemplate fun(self:table, templateCategory:string, template:string|table) : table
 ---@field GetParentName fun(self:table, frame:uiobject) : string
+---@field SetTexture fun(self:table, object:texture, texture:any)
 ---@field IsLatinLanguage fun(self:table, languageId:string) : boolean
+---@field SetAsOptionsPanel fun(self:table, frame:frame) add the BuildMenu() members and methods to a frame, calling BuildMenu() on a frame will call this function
 ---@field PrintVersion fun(self:table) : nil print to chat the version of the framework
 ---@field GetParentKeyPath fun(self:table, object:uiobject) : string
 ---@field GetParentNamePath fun(self:table, object:uiobject) : string
@@ -384,14 +421,19 @@ GameCooltipFrame2 = {}
 ---@field GetRoleIconAndCoords fun(self:table, role:string) : string, number, number, number, number return the texture path and texcoords for a role
 ---@field AddRoleIconToText fun(self:table, text:string, role:string, size:number?) : string add a role icon to a text using escape codes
 ---@field GetRoleTCoordsAndTexture fun(self:table, roleID:number) : number, number, number, number, string
+---@field RemoveColorCodes fun(self:table, text:string) : string remove color codes from a text string
+---@field RemoveTextureCodes fun(self:table, text:string) : string remove texture codes from a text string
 ---@field AddColorToText fun(self:table, text:string, color:any) : string wrap text with a color
 ---@field AddClassColorToText fun(self:table, text:string, className:class|number) : string wrap text with a class color
----@field MakeDraggable fun(self:table, frame:frame) : nil
+---@field MakeDraggable fun(self:table, frame:frame, profileTable:table?) profile table is a table to save the position
 ---@field GetClassTCoordsAndTexture fun(self:table, class:string|number) : number, number, number, number, string return the class icon texture coordinates and texture file path
 ---@field GetClassColorByClassId fun(self:table, classId:number) : number, number, number return the class color by classId
 ---@field MakeStringFromSpellId fun(self:table, spellId:any) : string return a string with the spell icon and name using escape codes
 ---@field AddClassIconToText fun(self:table, text:string, playerName:string, englishClassName:string, useSpec:boolean?, iconSize:number?) : string wrap 'text' with the class icon of 'playerName' using |T|t scape codes
 ---@field RemoveRealNameFromName fun(self:table, name:string) : string remove the realm name from a name string
+---@field GetSpecInfoFromSpecId fun(self:table, specId:number) : specinfo
+---@field GetSpecInfoFromSpecIcon fun(self:table, specIcon:number) : specinfo
+---@field GetSpecIdFromSpecIcon fun(self:table, specIcon:number) : number?
 
 
 --[=[
